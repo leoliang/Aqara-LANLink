@@ -1,6 +1,8 @@
 # Aqara LANLink - Documentation
 
-This directory contains the in-depth technical documentation for the Aqara LANLink Home Assistant integration - an unofficial, local-push integration that controls Aqara devices through a local hub over the reverse-engineered LANLink protocol. The cloud is used only during initial setup and at restart to obtain credentials and the device catalogue; all steady-state control and state updates are local. For installation instructions and a high-level overview of the integration, start with the top-level project README at [../README.md](../README.md).
+This directory documents Aqara LANLink, an unofficial Home Assistant integration. Ordinary commands and subscribed state updates travel over the LAN. Setup, subscription recovery and some features such as dynamic lighting effects and camera PTZ authentication use Aqara cloud services. Start with the [project README](../README.md) for installation.
+
+开发规划见 [Aqara LANLink 优化计划](plan/README.md)，涵盖国行 M3 的离线验证、升级兼容和双语支持。计划中的功能按版本验收。
 
 ---
 
