@@ -672,6 +672,10 @@ class TestListenBeforeCheckinOrdering:
         # The pre-checkin report carries sdid=HUB_DID, so register under
         # HUB_DID to catch it.
         coord, _ = await _coord_with(monkeypatch, [t], report_did=HUB_DID)
+        connected_at_delivery = []
+        coord.register_report_handler(
+            HUB_DID, lambda report: connected_at_delivery.append(coord.connected),
+        )
         coord.start()
         # wait_connected times out here if the checkin future never resolves
         # (which would happen if listen wasn't running in time).
@@ -682,6 +686,7 @@ class TestListenBeforeCheckinOrdering:
         # dispatched yet when wait_connected returned.
         await asyncio.sleep(0.05)
         assert any(r.values == {"pre.checkin": "1"} for r in sink)
+        assert connected_at_delivery == [True]
 
         await coord.stop()
 
