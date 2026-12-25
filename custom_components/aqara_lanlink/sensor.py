@@ -84,6 +84,10 @@ class AqaraSensor(AqaraEntity, SensorEntity):
     def __init__(self, hub, device, subentry, descriptor: SensorDescriptor):
         super().__init__(hub, device, subentry, descriptor)
         self.entity_description = descriptor
+        # Only translate declared enum values, never arbitrary sensor output.
+        self._attr_translation_key = descriptor.translation_key or (
+            "catalogue" if descriptor.options else "raw"
+        )
         self._attr_native_value = None
         self._attr_extra_state_attributes = None
         # ENUM sensors carry their options as a tuple on the descriptor (kept

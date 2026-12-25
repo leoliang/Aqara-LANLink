@@ -1,16 +1,15 @@
 """Composer for the Speaker deviceType (Speaker + MediaPlayback clusters)."""
 from __future__ import annotations
 
-from homeassistant.components.sensor import SensorDeviceClass
-
 from custom_components.aqara_lanlink.device.attrs import AttrSpec
 from custom_components.aqara_lanlink.device.descriptors import (
-    AnyDescriptor, NumberDescriptor, SensorDescriptor, SwitchDescriptor,
+    AnyDescriptor, NumberDescriptor, SwitchDescriptor,
 )
 from custom_components.aqara_lanlink.device.traits import TraitSpec
 
 from . import _fallback
 from ._base import ComposeContext, _ec
+from ._build import build_descriptor
 
 
 def compose(
@@ -42,14 +41,8 @@ def compose(
                 entity_registry_enabled_default=spec.default_enabled,
             ))
         elif fc == "MediaPlayback" and tc == "CurrentPlaybackState":
-            out.append(SensorDescriptor(
-                key=f"auto_{spec.id.replace('.', '_')}",
-                name=spec.name, trait=spec,
-                device_class=SensorDeviceClass.ENUM,
-                options=list(spec.enum_values.values()) if spec.enum_values else None,
-                entity_category=_ec(spec),
-                entity_registry_enabled_default=spec.default_enabled,
-            ))
+            if (sensor := build_descriptor(spec, "sensor")) is not None:
+                out.append(sensor)
         else:
             others[wp] = spec
     out.extend(_fallback.compose(endpoint_id, others, context))

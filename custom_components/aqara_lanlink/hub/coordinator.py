@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from .cloud_client import AqaraCloudClient
     from ..device.observed_path_cache import ObservedPathCache
 
+from ..const import DOMAIN
 from . import topology
 from .session import LANLinkClient
 from .protocol import (
@@ -327,9 +328,18 @@ class HubCoordinator:
         try:
             return await client.async_send_and_await(msg)
         except ConnectionError as exc:
-            raise HomeAssistantError(f"hub disconnected during {op}: {exc}") from exc
+            raise HomeAssistantError(
+                f"hub disconnected during {op}: {exc}",
+                translation_domain=DOMAIN,
+                translation_key=f"hub_{op}_disconnected",
+                translation_placeholders={"error": str(exc)},
+            ) from exc
         except asyncio.TimeoutError as exc:
-            raise HomeAssistantError(f"hub {op} timed out") from exc
+            raise HomeAssistantError(
+                f"hub {op} timed out",
+                translation_domain=DOMAIN,
+                translation_key=f"hub_{op}_timeout",
+            ) from exc
 
     def _resolve_write_framing(
         self, did: str, parent_did: str | None,
@@ -392,7 +402,11 @@ class HubCoordinator:
         """
         client = self._client
         if client is None or not self._connected_event.is_set():
-            raise HomeAssistantError("hub not connected")
+            raise HomeAssistantError(
+                "hub not connected",
+                translation_domain=DOMAIN,
+                translation_key="hub_disconnected",
+            )
         names = [a.name for a in attrs]
         seq = client.next_seq()
         if did == self._device_id:
@@ -460,7 +474,11 @@ class HubCoordinator:
         """
         client = self._client
         if client is None or not self._connected_event.is_set():
-            raise HomeAssistantError("hub not connected")
+            raise HomeAssistantError(
+                "hub not connected",
+                translation_domain=DOMAIN,
+                translation_key="hub_disconnected",
+            )
         # rid-keyed settings carry a resource_id; send it bare (the hub's
         # al2bc actuates the bare rid). Wire-path traits get _to_wire_path's
         # `.1` suffix. See docs/dev/LOCAL_RID_WRITE_FINDINGS.md.
@@ -489,7 +507,12 @@ class HubCoordinator:
         )
         if code != 0:
             message = data.get("message") or f"hub write failed (code={code})"
-            raise HomeAssistantError(message)
+            raise HomeAssistantError(
+                message,
+                translation_domain=DOMAIN,
+                translation_key="hub_write_failed",
+                translation_placeholders={"code": str(code)},
+            )
 
     # -------------------------------------------------------------------------
     # Internal: run loop with reconnect

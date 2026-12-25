@@ -2,9 +2,12 @@
 
 ## Do I need the Aqara cloud running all the time?
 
-Not for steady-state operation. Once the integration is connected and subscribed, individual device state changes are pushed directly over the LAN with no cloud round-trip involved.
-
-However, the cloud is required at setup (login and device enumeration) and again at every Home Assistant restart or reconnect. On each restart the integration re-arms the local push subscription and seeds current device values from the cloud. During that brief re-arm window, devices are unavailable until the cloud handshake completes.
+An active subscription lets the hub send live reports over the LAN. Ordinary
+controls also work over LANLink. HA uses the cloud to list devices and to
+request subscriptions and initial state at startup or reload. It also contacts
+the cloud after reconnects, when new devices appear in the topology, or after
+prolonged silence. Scans, dynamic light scenes, PTZ authentication and preset
+lookups need cloud access too.
 
 See [architecture.md](architecture.md) for a full explanation of what runs locally versus what touches the cloud.
 
@@ -12,9 +15,14 @@ See [architecture.md](architecture.md) for a full explanation of what runs local
 
 ## Will it keep working if Aqara's servers go down?
 
-While the integration is connected and subscribed, yes. Live state updates and automations driven by local push will continue unaffected by a cloud outage.
+Local controls and reports may continue while the tunnel and subscription
+remain active. The integration does not yet offer a fully offline mode.
 
-If Home Assistant restarts or the connection drops during a cloud outage, the re-arm step will fail. Devices may come back without freshly seeded state and will remain in an unknown state until the cloud becomes reachable again and the subscription is re-armed.
+After a reconnect, HA tries to refresh readable state on the hub itself and
+its sub-devices. If the cloud request fails, an entity can show an old or
+unknown value until a fresh report or successful read arrives. Check the
+physical device before relying on a restored state. Missed button presses
+and doorbell events are not reconstructed from current values.
 
 See [troubleshooting.md](troubleshooting.md) for guidance on diagnosing connectivity and subscription failures.
 
@@ -22,7 +30,7 @@ See [troubleshooting.md](troubleshooting.md) for guidance on diagnosing connecti
 
 ## Is my device supported?
 
-Approximately 379 models are catalogued. Check the live model list at [catalogue/index.md](catalogue/index.md).
+The catalogue contains about 380 model entries, many untested on hardware. Check the live model list at [catalogue/index.md](catalogue/index.md).
 
 If your device is missing or only partially functional, see [adding-device-support.md](adding-device-support.md) for instructions on contributing support for new models.
 
@@ -33,9 +41,9 @@ If your device is missing or only partially functional, see [adding-device-suppo
 A few common causes:
 
 - The catalogue is missing a friendly label for that trait. This is fixable by submitting an override; see [catalogue-and-traits.md](catalogue-and-traits.md).
-- The entity is a diagnostic entity, which Home Assistant disables by default. Enable it from the device page in Settings.
+- Some diagnostic entities start disabled. Enable them from the device page in Settings.
 - The trait is intentionally not exposed because it cannot be reliably controlled or read over the local protocol.
-- Device functions that are inlcuded in the Aqara local API and whose wire path is known are supported. If a device function is missing or doesn't funciton correctly is may be because either the function isn't exposed in the Aqara local API, or the wire path for that funciton isn't currently known.
+- Some Aqara app features may have no known local control or reporting path.
 
 See [troubleshooting.md](troubleshooting.md) for steps to identify which case applies.
 
@@ -45,7 +53,10 @@ See [troubleshooting.md](troubleshooting.md) for steps to identify which case ap
 
 This integration is unofficial and built on a reverse-engineered local protocol. Aqara firmware updates may change that protocol and break compatibility without notice. There is no guarantee of forward compatibility.
 
-On the credentials side, only a session token is stored locally - your Aqara account password is not retained after login.
+HA stores the account ID, session token and configuration details. The
+integration discards your Aqara account password after login. Camera
+settings and `go2rtc.yaml` can include RTSP credentials. Keep configuration
+files and backups private.
 
 See [architecture.md](architecture.md) for the security and privacy section.
 
@@ -53,12 +64,11 @@ See [architecture.md](architecture.md) for the security and privacy section.
 
 ## Can I pan, tilt, or zoom my camera?
 
-Yes, for supported camera models. When the camera model declares the `ptz`
-capability in its `overrides.py`, the integration registers pan/tilt/zoom
-buttons, a preset selector entity, and a single `aqara_lanlink.ptz` camera
-service (with a `command` field covering move/stop/zoom/preset). This requires the camera's IP
-address to be set in the integration options for that subentry; a valid cloud
-login is also needed because PTZ session authentication is cloud-assisted.
+Each camera model declares the PTZ features it supports. Look for direction
+buttons, a preset selector and, on some models, zoom controls. You can also
+use `aqara_lanlink.ptz` with the camera entity as the target. The integration
+needs the camera's LAN address and valid cloud credentials for authentication
+and preset queries.
 
 See [ptz.md](ptz.md) for supported models, configuration steps, and protocol
 details.

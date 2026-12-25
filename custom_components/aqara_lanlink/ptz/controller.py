@@ -13,6 +13,7 @@ import logging
 
 from homeassistant.exceptions import HomeAssistantError
 
+from ..const import DOMAIN
 from . import commands as c
 from .bootstrap import bootstrap as _real_bootstrap
 from .session import PptzTimeout, PtzSession
@@ -58,7 +59,10 @@ class PtzController:
         ip = await self._ip_provider()
         if not ip:
             raise HomeAssistantError(
-                "PTZ unavailable: could not resolve the camera's LAN IP")
+                "PTZ unavailable: could not resolve the camera's LAN IP",
+                translation_domain=DOMAIN,
+                translation_key="ptz_ip_unknown",
+            )
         _LOGGER.debug("PTZ: connecting to camera %s (did=%s)", ip, self._did)
         sess = self._session_factory(creds.cipher_key, creds.did_blob, ip)
         await sess.connect()
@@ -88,7 +92,11 @@ class PtzController:
             creds = await self._ensure_creds()
             sess = await self._connect_and_auth(creds)
             if sess is None:
-                raise HomeAssistantError("PTZ authentication failed")
+                raise HomeAssistantError(
+                    "PTZ authentication failed",
+                    translation_domain=DOMAIN,
+                    translation_key="ptz_auth_failed",
+                )
         self._session = sess
         return sess
 
@@ -128,7 +136,12 @@ class PtzController:
                 return ack
             except (PptzTimeout, OSError) as exc:
                 _LOGGER.warning("PTZ command failed (iotype=%s): %s", iotype, exc)
-                raise HomeAssistantError(f"PTZ command failed: {exc}") from exc
+                raise HomeAssistantError(
+                    f"PTZ command failed: {exc}",
+                    translation_domain=DOMAIN,
+                    translation_key="ptz_command_failed",
+                    translation_placeholders={"error": str(exc)},
+                ) from exc
 
     async def _discard_session(self):
         """Close + drop the current session (and cancel the idle timer) so the
@@ -214,7 +227,11 @@ class PtzController:
 
     async def ptz_move(self, direction, *, continuous=False, duration=None):
         if c.PAN_TILT not in self.features:
-            raise HomeAssistantError("Pan/tilt is not supported on this camera")
+            raise HomeAssistantError(
+                "Pan/tilt is not supported on this camera",
+                translation_domain=DOMAIN,
+                translation_key="ptz_pan_unsupported",
+            )
         if not continuous:
             await self.send_command(c.PTZ_IOTYPE, {"action": direction})
             return
@@ -228,7 +245,11 @@ class PtzController:
 
     async def ptz_zoom(self, scale):
         if c.ZOOM not in self.features:
-            raise HomeAssistantError("Zoom is not supported on this camera")
+            raise HomeAssistantError(
+                "Zoom is not supported on this camera",
+                translation_domain=DOMAIN,
+                translation_key="ptz_zoom_unsupported",
+            )
         scale = max(c.ZOOM_MIN, min(c.ZOOM_MAX, float(scale)))
         await self.send_command(c.ZOOM_IOTYPE, c.zoom_body(scale))
         self._current_zoom = round(scale, 1)
@@ -238,7 +259,11 @@ class PtzController:
 
     async def goto_preset(self, position):
         if c.PRESETS not in self.features:
-            raise HomeAssistantError("Presets are not supported on this camera")
+            raise HomeAssistantError(
+                "Presets are not supported on this camera",
+                translation_domain=DOMAIN,
+                translation_key="ptz_presets_unsupported",
+            )
         # recycle_after: a local 4140 recall leaves the session acked-but-dead;
         # rebuild on the next command rather than waiting out the idle timeout.
         await self.send_command(

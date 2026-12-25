@@ -87,7 +87,7 @@ from .const import (
 from .device import registry
 from .device.camera.const import CONF_BRIDGE_PYTHON
 from .device.camera.go2rtc import is_valid_interpreter
-from .device.catalog import is_camera_model
+from .device.catalog import get_display_metadata, is_camera_model
 from .host_validation import is_safe_host
 from .hub.activation import ACTIVATION_PORT, activate_relay
 from .hub.cloud_client import (
@@ -97,6 +97,7 @@ from .hub.cloud_client import (
 from .hub.coordinator import HubCoordinator
 from .hub.mdns import AqaraServiceRecord, discover_hubs, discover_lan_devices
 from .hub.probe import ProbeResult, probe_tunnel_host
+from .zh_catalog import is_zh_hans, translate_label
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -121,6 +122,29 @@ _CLOUD_DEVICETYPE_STANDALONE = 8  # standalone Wi-Fi device (e.g. the FP2)
 # auto-discovery missed (flaky mDNS, or excluded by a filter) can still be
 # activated by hand. Selecting it routes to ``async_step_manual_activate``.
 _MANUAL_ACTIVATE_SENTINEL = "__manual_activate__"
+
+# Display labels only. Aqara's uppercase region codes are the submitted values.
+_REGIONS_ZH = {
+    "CN": "中国大陆",
+    "EU": "欧洲",
+    "US": "美国",
+    "HMT": "中国香港、澳门和台湾",
+    "OTHER": "其他地区",
+    "AF": "非洲",
+    "RU": "俄罗斯",
+    "AU": "澳大利亚",
+    "ME": "中东",
+    "KR": "韩国",
+    "JP": "日本",
+}
+
+
+def _model_label(model: str) -> str:
+    """Localise the catalogue description and keep the exact model visible."""
+    metadata = get_display_metadata(model)
+    if not metadata or not metadata.display_name:
+        return model
+    return f"{translate_label(metadata.display_name)} · {model}"
 
 
 def _cloud_devicetype(record: dict) -> int | None:
@@ -395,6 +419,8 @@ class AqaraLanLinkConfigFlow(ConfigFlow, domain=DOMAIN):
             # are non-fatal - the user can still create the entry and
             # retry the device-add flow later.
             await self._populate_device_preview()
+            if is_zh_hans(self.hass) and self._device_count is not None:
+                await registry.async_ensure_discovered(self.hass)
             return self.async_show_form(
                 step_id="confirm",
                 data_schema=vol.Schema({}),
@@ -626,6 +652,10 @@ class AqaraLanLinkConfigFlow(ConfigFlow, domain=DOMAIN):
         account_default = defaults.get(CONF_AQARA_ACCOUNT) or ""
         user_id_default = defaults.get(CONF_AQARA_USER_ID) or ""
         token_default = defaults.get(CONF_AQARA_TOKEN) or ""
+        regions = (
+            {code: f"{_REGIONS_ZH[code]} ({code})" for code in AQARA_REGIONS}
+            if is_zh_hans(self.hass) else AQARA_REGIONS
+        )
         return vol.Schema(
             {
                 vol.Optional(
@@ -634,7 +664,7 @@ class AqaraLanLinkConfigFlow(ConfigFlow, domain=DOMAIN):
                 vol.Optional(CONF_AQARA_PASSWORD, default=""): str,
                 vol.Required(
                     CONF_AQARA_REGION, default=region_default,
-                ): vol.In(AQARA_REGIONS),
+                ): vol.In(regions),
                 vol.Optional(
                     CONF_AQARA_USER_ID, default=user_id_default,
                 ): str,
@@ -849,12 +879,16 @@ class AqaraLanLinkConfigFlow(ConfigFlow, domain=DOMAIN):
         because most translation systems don't gracefully cope with
         substituted-empty placeholders inside a sentence.
         """
+        zh = is_zh_hans(self.hass)
+        model = self._hub_model
         if self._device_count is None:
-            count_str = "unknown (cloud unreachable)"
+            count_str = "未知（无法连接云端）" if zh else "unknown (cloud unreachable)"
         else:
             count_str = str(self._device_count)
+            if zh:
+                model = _model_label(model)
         return {
-            "hub_model": self._hub_model,
+            "hub_model": model,
             "hub_did": self._hub_did or "",
             "device_count": count_str,
         }
@@ -1502,16 +1536,15 @@ class AqaraDeviceSubentryFlow(ConfigSubentryFlow):
         report = self._bootstrap_report
 
         if user_input is None:
-            options = [
-                SelectOptionDict(
+            zh = is_zh_hans(self.hass)
+            options = []
+            for row in report.entries:
+                spec = row.proposed_spec
+                name = translate_label(spec.name) if zh else spec.name
+                options.append(SelectOptionDict(
                     value=row.pid,
-                    label=(
-                        f"{row.pid} / {row.proposed_spec.name} / "
-                        f"{row.proposed_spec.function_code or '?'}"
-                    ),
-                )
-                for row in report.entries
-            ]
+                    label=f"{row.pid} / {name} / {spec.function_code or '?'}",
+                ))
             # Default-selects all entries to reduce clicks; user can untick any.
             schema = vol.Schema({
                 vol.Optional(
@@ -1691,11 +1724,11 @@ class AqaraDeviceSubentryFlow(ConfigSubentryFlow):
 
         # Flag activation candidates in the picker so the user knows the
         # device will be poked into the hub's relay cluster when added.
+        zh = is_zh_hans(self.hass)
+        activation_suffix = "（需要激活）" if zh else " (needs activation)"
         for did in self._activation_endpoints:
             if did in supported_choices:
-                supported_choices[did] = (
-                    f"{supported_choices[did]} (needs activation)"
-                )
+                supported_choices[did] += activation_suffix
 
         unsupported_info = self._format_unsupported_info(
             unsupported_records, already_added_records,
@@ -1707,7 +1740,7 @@ class AqaraDeviceSubentryFlow(ConfigSubentryFlow):
         # so the picker is never a dead end).
         manual_option = SelectOptionDict(
             value=_MANUAL_ACTIVATE_SENTINEL,
-            label="Enter a device's IP manually",
+            label="手动输入设备 IP 地址" if zh else "Enter a device's IP manually",
         )
         options = [
             SelectOptionDict(value=did, label=label)
@@ -1938,17 +1971,19 @@ class AqaraDeviceSubentryFlow(ConfigSubentryFlow):
                 sorted(missing),
             )
 
-    @staticmethod
-    def _device_label(record: dict[str, Any]) -> str:
-        """Render a device's picker label."""
+    def _device_label(self, record: dict[str, Any]) -> str:
+        """Keep cloud names verbatim, even if they match an English label."""
         name = record.get("deviceName") or record.get("model") or record.get("did")
         model = record.get("model", "")
+        if model and is_zh_hans(self.hass):
+            label = _model_label(model)
+            return f"{name}（{label}）" if name != model else label
         if model and name != model:
             return f"{name} ({model})"
         return str(name)
 
-    @staticmethod
     def _format_unsupported_info(
+        self,
         unsupported_records: list[tuple[dict[str, Any], str]],
         already_added_records: list[dict[str, Any]],
     ) -> str:
@@ -1966,20 +2001,19 @@ class AqaraDeviceSubentryFlow(ConfigSubentryFlow):
         localisable.
         """
         lines: list[str] = []
+        zh = is_zh_hans(self.hass)
+        separator = "、" if zh else ", "
 
         if already_added_records:
-            joined = ", ".join(
-                AqaraDeviceSubentryFlow._device_label(r)
-                for r in already_added_records
-            )
-            lines.append(f"Already added: {joined}.")
+            joined = separator.join(self._device_label(r) for r in already_added_records)
+            lines.append(f"已添加 {joined}。" if zh else f"Already added: {joined}.")
 
         if unsupported_records:
-            joined = ", ".join(
-                AqaraDeviceSubentryFlow._device_label(r)
-                for r, _label in unsupported_records
+            joined = separator.join(self._device_label(r) for r, _ in unsupported_records)
+            lines.append(
+                f"此网关暂不支持 {joined}。" if zh
+                else f"Unsupported devices on this hub: {joined}."
             )
-            lines.append(f"Unsupported devices on this hub: {joined}.")
 
         return "\n\n".join(lines)
 

@@ -151,7 +151,25 @@
             }
         }
     },
+    "selector": {
+        "ptz_command": {
+            "options": {
+                "up": "Pan up",
+                "down": "Pan down",
+                "left": "Pan left",
+                "right": "Pan right",
+                "stop": "Stop movement",
+                "zoom_in": "Zoom in",
+                "zoom_out": "Zoom out",
+                "zoom": "Set zoom",
+                "preset": "Recall preset"
+            }
+        }
+    },
     "entity": {
+        "binary_sensor": {
+            "forwarding_health": { "name": "Tunnel forwarding" }
+        },
         "button": {
             "ptz_up": { "name": "Pan up" },
             "ptz_down": { "name": "Pan down" },
@@ -166,12 +184,119 @@
             "camera_ch2": { "name": "Medium quality" },
             "camera_ch3": { "name": "Low quality" }
         },
+        "event": {
+            "catalogue": {
+                "state_attributes": {
+                    "event_type": {
+                        "name": "Event type",
+                        "state": {
+                            "long_press_start": "Long press started",
+                            "multi_press": "Multiple presses",
+                            "press": "Press",
+                            "ring": "Ring",
+                            "single_press": "Single press"
+                        }
+                    },
+                    "code": { "name": "Detection code" },
+                    "face_id": { "name": "Face ID" },
+                    "press_count": { "name": "Press count" }
+                }
+            }
+        },
         "number": {
             "detection_clear_delay": { "name": "Detection clear delay" },
             "ptz_zoom": { "name": "Zoom" }
         },
         "select": {
-            "ptz_preset": { "name": "Preset" }
+            "ptz_preset": { "name": "Preset" },
+            "catalogue": {
+                "state": {
+                    "0": "0",
+                    "1": "1",
+                    "10": "10",
+                    "101": "101",
+                    "102": "102",
+                    "103": "103",
+                    "104": "104",
+                    "105": "105",
+                    "106": "106",
+                    "107": "107",
+                    "108": "108",
+                    "109": "109",
+                    "11": "11",
+                    "110": "110",
+                    "111": "111",
+                    "112": "112",
+                    "113": "113",
+                    "114": "114",
+                    "115": "115",
+                    "116": "116",
+                    "117": "117",
+                    "118": "118",
+                    "119": "119",
+                    "12": "12",
+                    "120": "120",
+                    "121": "121",
+                    "122": "122",
+                    "123": "123",
+                    "124": "124",
+                    "125": "125",
+                    "126": "126",
+                    "127": "127",
+                    "128": "128",
+                    "129": "129",
+                    "13": "13",
+                    "130": "130",
+                    "14": "14",
+                    "15": "15",
+                    "16": "16",
+                    "17": "17",
+                    "18": "18",
+                    "19": "19",
+                    "2": "2",
+                    "20": "20",
+                    "21": "21",
+                    "22": "22",
+                    "23": "23",
+                    "24": "24",
+                    "25": "25",
+                    "26": "26",
+                    "27": "27",
+                    "28": "28",
+                    "29": "29",
+                    "3": "3",
+                    "30": "30",
+                    "4": "4",
+                    "5": "5",
+                    "50hz": "50hz",
+                    "6": "6",
+                    "60hz": "60hz",
+                    "7": "7",
+                    "8": "8",
+                    "9": "9",
+                    "default": "default",
+                    "dimmest": "dimmest",
+                    "gesture": "gesture",
+                    "high": "high",
+                    "low": "low",
+                    "mid": "mid",
+                    "sub-stream": "sub-stream",
+                    "toggle": "toggle",
+                    "undefined": "undefined"
+                }
+            }
+        },
+        "sensor": {
+            "catalogue": {
+                "state_attributes": {
+                    "full_value": { "name": "Full value" }
+                }
+            },
+            "raw": {
+                "state_attributes": {
+                    "full_value": { "name": "Full value" }
+                }
+            }
         }
     },
     "services": {
@@ -232,6 +357,101 @@
             }
         }
     },
+    "exceptions": {
+        "ptz_unsupported": {
+            "message": "Camera {camera} does not support PTZ."
+        },
+        "ptz_value_required": {
+            "message": "Provide a value for the PTZ command '{command}'."
+        },
+        "ptz_command_unknown": {
+            "message": "Unknown PTZ command {command}."
+        },
+        "ptz_zoom_number": {
+            "message": "Enter a number for the zoom level. Received {value}."
+        },
+        "ptz_zoom_range": {
+            "message": "Zoom level {value} must be between {minimum} and {maximum}."
+        },
+        "ptz_step_number": {
+            "message": "Enter a number for the zoom step. Received {value}."
+        },
+        "ptz_step_positive": {
+            "message": "Zoom step {value} must be greater than zero."
+        },
+        "ptz_preset_cloud": {
+            "message": "Cannot recall a preset because the cloud client is unavailable."
+        },
+        "ptz_preset_unknown": {
+            "message": "Unknown PTZ preset {preset}."
+        },
+        "ptz_ip_unknown": {
+            "message": "Could not determine the camera's LAN IP address. Check the camera settings."
+        },
+        "ptz_auth_failed": {
+            "message": "PTZ authentication failed."
+        },
+        "ptz_command_failed": {
+            "message": "PTZ command failed with error {error}."
+        },
+        "ptz_pan_unsupported": {
+            "message": "Pan and tilt are not supported on this camera."
+        },
+        "ptz_zoom_unsupported": {
+            "message": "Zoom is not supported on this camera."
+        },
+        "ptz_presets_unsupported": {
+            "message": "Presets are not supported on this camera."
+        },
+        "audio_path_denied": {
+            "message": "Cannot play {path}. Place the file in /config/sounds or add its directory to allowlist_external_dirs."
+        },
+        "camera_not_ready": {
+            "message": "The camera is not initialised."
+        },
+        "camera_voice_unavailable": {
+            "message": "Could not connect to the camera. Another session may be using the voice channel."
+        },
+        "camera_id_required": {
+            "message": "Provide device_id in the service call."
+        },
+        "camera_id_unknown": {
+            "message": "Could not find device {device_id}."
+        },
+        "camera_invalid": {
+            "message": "Device {device_id} is not an Aqara camera."
+        },
+        "audio_file_too_large": {
+            "message": "The audio file is {size} bytes. The maximum is {limit} bytes."
+        },
+        "light_effect_unknown": {
+            "message": "Unknown effect {effect}. Available effects are {available}."
+        },
+        "light_effect_client": {
+            "message": "Cannot activate {effect} because the Aqara cloud client is not initialised."
+        },
+        "light_effect_cloud": {
+            "message": "Could not reach the Aqara cloud while activating {effect} ({error})."
+        },
+        "hub_read_disconnected": {
+            "message": "The hub disconnected during a read ({error})."
+        },
+        "hub_write_disconnected": {
+            "message": "The hub disconnected during a write ({error})."
+        },
+        "hub_read_timeout": {
+            "message": "Timed out reading from the hub."
+        },
+        "hub_write_timeout": {
+            "message": "Timed out writing to the hub."
+        },
+        "hub_disconnected": {
+            "message": "The hub is not connected."
+        },
+        "hub_write_failed": {
+            "message": "The hub rejected the write with error code {code}."
+        }
+    },
     "issues": {
         "candidate_paths": {
             "title": "New device capabilities observed",
@@ -239,7 +459,7 @@
                 "step": {
                     "confirm": {
                         "title": "Run scan_device to review",
-                        "description": "Dismiss this notification and invoke `aqara_lanlink.scan_device(device_id=...)` for each device listed."
+                        "description": "Observed {count} unrecognised device paths. Dismiss this notification and invoke `aqara_lanlink.scan_device(device_id=...)` for each device listed.\n\n{details}"
                     }
                 }
             }

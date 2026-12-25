@@ -29,6 +29,7 @@ from homeassistant.helpers import issue_registry as ir, selector
 
 from .const import DOMAIN
 from .device.traits import TraitSpec
+from .zh_catalog import is_zh_hans, translate_label
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -139,23 +140,36 @@ class _ScanReviewFlow(RepairsFlow):
             )
         await runtime.overlay_store.async_write(overlay)
 
+    def _trait_name(self, spec: dict) -> str:
+        """Localise only the preview. Accepted specs retain their original keys."""
+        name = spec.get("name")
+        if is_zh_hans(getattr(self, "hass", None)):
+            return translate_label(name) if name else "未命名"
+        return name or "(no name)"
+
     def _format_option_label(self, row: dict) -> str:
         spec = row["proposed_spec"]
+        zh = is_zh_hans(getattr(self, "hass", None))
+        platform = spec.get("platform") or "?"
         bits = [
             row["pid"],
-            spec.get("name") or "(no name)",
-            spec.get("platform") or "?",
+            self._trait_name(spec),
+            translate_label(platform) if zh else platform,
         ]
         if spec.get("device_class"):
-            bits.append(spec["device_class"])
+            device_class = spec["device_class"]
+            bits.append(translate_label(device_class) if zh else device_class)
         if row.get("cloud_value") is not None:
-            bits.append(f"value={row['cloud_value']}")
+            label = "当前值" if zh else "value"
+            bits.append(f"{label}={row['cloud_value']}")
         return " / ".join(bits)
 
     def _format_details(self) -> str:
-        lines = [f"- `{r['pid']}` -> `{r['wire_path']}` "
-                 f"({r['proposed_spec'].get('name')})"
-                 for r in self._report]
+        lines = [
+            f"- `{r['pid']}` -> `{r['wire_path']}` "
+            f"({self._trait_name(r['proposed_spec'])})"
+            for r in self._report
+        ]
         return "\n".join(lines)
 
 

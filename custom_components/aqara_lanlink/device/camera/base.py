@@ -508,17 +508,26 @@ class CameraDevice(Device):
                     f"Path not allowed: {file_path}. Place the file under "
                     "/config/sounds or add its directory to "
                     "allowlist_external_dirs.",
+                    translation_domain=DOMAIN,
+                    translation_key="audio_path_denied",
+                    translation_placeholders={"path": file_path},
                 )
             device = _resolve_camera_for_call(hass, call)
             client = device._talk_client
             if client is None:
-                raise HomeAssistantError("Camera device is not initialised")
+                raise HomeAssistantError(
+                    "Camera device is not initialised",
+                    translation_domain=DOMAIN,
+                    translation_key="camera_not_ready",
+                )
             if not client.is_connected:
                 if not await client.connect():
                     raise HomeAssistantError(
                         "Failed to connect to camera - the voice channel "
                         "may be in use by browser two-way audio or another "
                         "session",
+                        translation_domain=DOMAIN,
+                        translation_key="camera_voice_unavailable",
                     )
             # Release the session once the file is sent. The heartbeat loop
             # keeps it alive indefinitely otherwise, holding the camera in
@@ -548,14 +557,23 @@ def _resolve_camera_for_call(hass: Any, call: Any) -> "CameraDevice":
     """
     device_id = call.data.get("device_id")
     if not device_id:
-        raise ServiceValidationError("Missing device_id in service call")
+        raise ServiceValidationError(
+            "Missing device_id in service call",
+            translation_domain=DOMAIN,
+            translation_key="camera_id_required",
+        )
 
     from homeassistant.helpers import device_registry as dr
 
     dev_reg = dr.async_get(hass)
     ha_device = dev_reg.async_get(device_id)
     if ha_device is None:
-        raise ServiceValidationError(f"Unknown device_id: {device_id}")
+        raise ServiceValidationError(
+            f"Unknown device_id: {device_id}",
+            translation_domain=DOMAIN,
+            translation_key="camera_id_unknown",
+            translation_placeholders={"device_id": device_id},
+        )
 
     domain_data = hass.data.get(DOMAIN, {})
     registry_map: dict[str, "CameraDevice"] = domain_data.get(_CAMERA_REGISTRY_KEY, {})
@@ -568,6 +586,9 @@ def _resolve_camera_for_call(hass: Any, call: Any) -> "CameraDevice":
             return device
     raise ServiceValidationError(
         f"device_id {device_id} is not an Aqara camera",
+        translation_domain=DOMAIN,
+        translation_key="camera_invalid",
+        translation_placeholders={"device_id": device_id},
     )
 
 
@@ -611,6 +632,12 @@ async def _send_aac_file(
         raise ServiceValidationError(
             f"File too large ({stat.st_size} bytes); maximum is "
             f"{MAX_AAC_FILE_BYTES} bytes.",
+            translation_domain=DOMAIN,
+            translation_key="audio_file_too_large",
+            translation_placeholders={
+                "size": str(stat.st_size),
+                "limit": str(MAX_AAC_FILE_BYTES),
+            },
         )
     audio_data = await hass.async_add_executor_job(path.read_bytes)
     frames = extract_adts_frames(audio_data)
@@ -656,8 +683,9 @@ class AutoDerivedCameraDevice(CameraDevice):
             args[1] if len(args) >= 2 else None
         )
         if subentry is not None:
-            model, parent_did, manufacturer, display_name = (
-                resolve_subentry_metadata(subentry)
+            coordinator = kwargs.get("coordinator", args[0] if args else None)
+            model, parent_did, manufacturer, display_name = resolve_subentry_metadata(
+                subentry, hass=getattr(coordinator, "hass", None),
             )
             self.MODEL = model
             self.PARENT_DID = parent_did

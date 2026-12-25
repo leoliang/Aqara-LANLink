@@ -171,6 +171,9 @@ class AqaraCameraEntity(AqaraEntity, Camera):
         if self._ptz_controller is None:
             raise HomeAssistantError(
                 f"Camera {self.entity_id or self._did} does not support PTZ",
+                translation_domain=DOMAIN,
+                translation_key="ptz_unsupported",
+                translation_placeholders={"camera": self.entity_id or self._did},
             )
         return self._ptz_controller
 
@@ -201,26 +204,51 @@ class AqaraCameraEntity(AqaraEntity, Camera):
             await controller.ptz_zoom(self._coerce_zoom(value))
         elif command == "preset":
             if not value:
-                raise HomeAssistantError("ptz command 'preset' requires 'value'")
+                raise HomeAssistantError(
+                    "ptz command 'preset' requires 'value'",
+                    translation_domain=DOMAIN,
+                    translation_key="ptz_value_required",
+                    translation_placeholders={"command": command},
+                )
             await self._resolve_and_recall(value)
         else:  # pragma: no cover - schema vol.In already rejects others
-            raise HomeAssistantError(f"Unknown ptz command: {command!r}")
+            raise HomeAssistantError(
+                f"Unknown ptz command: {command!r}",
+                translation_domain=DOMAIN,
+                translation_key="ptz_command_unknown",
+                translation_placeholders={"command": command},
+            )
 
     @staticmethod
     def _coerce_zoom(value: str | None) -> float:
         """Validate the `value` of a `zoom` command as a magnification float."""
         if value is None:
-            raise HomeAssistantError("ptz command 'zoom' requires 'value'")
+            raise HomeAssistantError(
+                "ptz command 'zoom' requires 'value'",
+                translation_domain=DOMAIN,
+                translation_key="ptz_value_required",
+                translation_placeholders={"command": "zoom"},
+            )
         try:
             scale = float(value)
         except (TypeError, ValueError) as exc:
             raise HomeAssistantError(
                 f"ptz zoom value must be a number, got {value!r}",
+                translation_domain=DOMAIN,
+                translation_key="ptz_zoom_number",
+                translation_placeholders={"value": str(value)},
             ) from exc
         if not _ptz_cmd.ZOOM_MIN <= scale <= _ptz_cmd.ZOOM_MAX:
             raise HomeAssistantError(
                 f"ptz zoom value {scale} out of range "
                 f"{_ptz_cmd.ZOOM_MIN}-{_ptz_cmd.ZOOM_MAX}",
+                translation_domain=DOMAIN,
+                translation_key="ptz_zoom_range",
+                translation_placeholders={
+                    "value": str(scale),
+                    "minimum": str(_ptz_cmd.ZOOM_MIN),
+                    "maximum": str(_ptz_cmd.ZOOM_MAX),
+                },
             )
         return scale
 
@@ -239,10 +267,16 @@ class AqaraCameraEntity(AqaraEntity, Camera):
         except (TypeError, ValueError) as exc:
             raise HomeAssistantError(
                 f"ptz zoom step must be a number, got {value!r}",
+                translation_domain=DOMAIN,
+                translation_key="ptz_step_number",
+                translation_placeholders={"value": str(value)},
             ) from exc
         if step <= 0:
             raise HomeAssistantError(
                 f"ptz zoom step must be positive, got {step}",
+                translation_domain=DOMAIN,
+                translation_key="ptz_step_positive",
+                translation_placeholders={"value": str(step)},
             )
         return step
 
@@ -256,7 +290,11 @@ class AqaraCameraEntity(AqaraEntity, Camera):
         """
         controller = self._require_controller()
         if self._cloud_client is None:
-            raise HomeAssistantError("Cloud client unavailable for preset recall")
+            raise HomeAssistantError(
+                "Cloud client unavailable for preset recall",
+                translation_domain=DOMAIN,
+                translation_key="ptz_preset_cloud",
+            )
         if self._ptz_presets is None:
             self._ptz_presets = await self._cloud_client.query_ptz_positions(
                 self._cloud_token, self._did,
@@ -271,7 +309,12 @@ class AqaraCameraEntity(AqaraEntity, Camera):
             )
             match = self._match_preset(preset)
         if match is None or not match.get("position"):
-            raise HomeAssistantError(f"Unknown PTZ preset: {preset!r}")
+            raise HomeAssistantError(
+                f"Unknown PTZ preset: {preset!r}",
+                translation_domain=DOMAIN,
+                translation_key="ptz_preset_unknown",
+                translation_placeholders={"preset": str(preset)},
+            )
         await controller.goto_preset(match["position"])
 
     def _match_preset(self, preset: str) -> dict | None:

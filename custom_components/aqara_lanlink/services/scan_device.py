@@ -28,6 +28,7 @@ from ..issues import (
     scan_failure_issue_id,
     scan_review_issue_id,
 )
+from ..zh_catalog import is_zh_hans
 from .export_overlay import render_resource_id_map
 
 _LOGGER = logging.getLogger(__name__)
@@ -52,7 +53,8 @@ async def _cloud_call(hass, entry, device_id, did, coro, *, op: str):
         return None, False
     except Exception as exc:  # noqa: BLE001 - cloud is external
         _create_failure_issue(
-            hass, entry.entry_id, device_id, did, f"{op} failed: {exc}",
+            hass, entry.entry_id, device_id, did,
+            f"{op} 调用失败，{exc}" if is_zh_hans(hass) else f"{op} failed: {exc}",
         )
         return None, False
     return result, True
@@ -77,7 +79,8 @@ async def async_handle_scan(hass: HomeAssistant, call: ServiceCall) -> None:
     cloud = runtime.cloud_client
     if cloud is None:
         _create_failure_issue(
-            hass, entry.entry_id, device_id, did, "Cloud client not available",
+            hass, entry.entry_id, device_id, did,
+            "云端客户端不可用" if is_zh_hans(hass) else "Cloud client not available",
         )
         return
 
@@ -198,12 +201,16 @@ async def _rid_discovery(
                     did, exc,
                 )
 
-        body = render_resource_id_map(model, resource_id_map)
+        zh = is_zh_hans(hass)
+        body = render_resource_id_map(model, resource_id_map, zh=zh)
 
         pn.async_create(
             hass,
             body,
-            title=f"Aqara LAN Link RID discovery: {model}",
+            title=(
+                f"Aqara LANLink 资源 ID 扫描结果（{model}）"
+                if zh else f"Aqara LAN Link RID discovery: {model}"
+            ),
             notification_id=(
                 f"aqara_lanlink_rid_discovery_{entry.entry_id}_{did}"
             ),

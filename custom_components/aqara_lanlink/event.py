@@ -70,6 +70,7 @@ class AqaraEvent(AqaraEntity, EventEntity):
                 "trigger_trait.enum_values for the wire-value-to-label mapping."
             )
         self.entity_description = descriptor
+        self._attr_translation_key = descriptor.translation_key or "catalogue"
         self._attr_event_types = list(descriptor.event_types)
 
     def apply_value(self, raw: str) -> None:

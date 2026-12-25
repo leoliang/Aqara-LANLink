@@ -147,7 +147,7 @@ class AqaraHubForwardingHealth(BinarySensorEntity):
     _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_has_entity_name = True
-    _attr_name = "Tunnel forwarding"
+    _attr_translation_key = "forwarding_health"
 
     def __init__(self, hub) -> None:
         self._hub = hub

@@ -19,6 +19,7 @@ from .device.user_overrides import (
     ensure_user_overrides,
     user_overrides_dir,
 )
+from .zh_catalog import is_zh_hans
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -52,10 +53,19 @@ async def async_setup_user_overrides(hass: HomeAssistant) -> UserOverridesReport
 def _sync_user_error_issue(
     hass: HomeAssistant, report: UserOverridesReport, user_dir: str,
 ) -> None:
-    lines = [f"- `{name}`: {err}" for name, err in sorted(report.errors.items())]
-    lines += [
-        f"- `{name}`: no model package with this name" for name in report.unknown
-    ]
+    # User-authored Python may raise arbitrary errors. Preserve their exact
+    # exception text so users can find the corresponding entry in the log.
+    if is_zh_hans(hass):
+        lines = [
+            f"- `{name}` 加载失败，请检查文件内容（{err}）"
+            for name, err in sorted(report.errors.items())
+        ]
+        lines.extend(f"- `{name}` 没有对应的型号包，请核对文件名。" for name in report.unknown)
+    else:
+        lines = [f"- `{name}`: {err}" for name, err in sorted(report.errors.items())]
+        lines.extend(
+            f"- `{name}`: no model package with this name" for name in report.unknown
+        )
     if not lines:
         ir.async_delete_issue(hass, DOMAIN, ISSUE_USER_ERROR)
         return
@@ -75,15 +85,19 @@ def _sync_shipped_modified_issue(
     if not report.modified:
         ir.async_delete_issue(hass, DOMAIN, ISSUE_SHIPPED_MODIFIED)
         return
+    zh = is_zh_hans(hass)
     lines = []
     for pkg in report.modified:
         if pkg in report.rescued:
-            note = f"copied to `{pkg}.py`"
+            note = f"已复制到 `{pkg}.py`" if zh else f"copied to `{pkg}.py`"
         elif pkg in report.rescue_failed:
-            note = "could not be copied, see the log"
+            note = "复制失败，请查看日志。" if zh else "could not be copied, see the log"
         else:
-            note = f"not copied, `{pkg}.py` already exists in the folder"
-        lines.append(f"- `{pkg}`: {note}")
+            note = (
+                f"目录中已有 `{pkg}.py`，未覆盖。" if zh
+                else f"not copied, `{pkg}.py` already exists in the folder"
+            )
+        lines.append(f"- `{pkg}` {note}" if zh else f"- `{pkg}`: {note}")
     ir.async_create_issue(
         hass, DOMAIN, ISSUE_SHIPPED_MODIFIED,
         is_fixable=False,
