@@ -35,7 +35,7 @@ def composite_entities_for_platform(hub, device, subentry, controllers, platform
             if f.platform != platform:
                 continue
             ent = cls(hub, device, subentry, controller, f)
-            ent._attr_name = f"{display} {f.label}"   # _attr_has_entity_name=True so this is the entity name
+            ent.set_catalogue_name(display, f.label)
             out.append(ent)
     return out
 

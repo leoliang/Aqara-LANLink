@@ -49,6 +49,7 @@ ptz:
       required: true
       selector:
         select:
+          translation_key: ptz_command
           options:
             - up
             - down

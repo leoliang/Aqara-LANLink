@@ -73,3 +73,29 @@ async def test_rescue_failure_listed_in_shipped_issue(hass: HomeAssistant):
     details = issue.translation_placeholders["details"]
     assert "- `plug_aeu002`: copied to `plug_aeu002.py`" in details
     assert "- `camera_agl010`: could not be copied, see the log" in details
+
+
+async def test_chinese_repair_details_keep_original_paths_and_errors(hass, monkeypatch):
+    monkeypatch.setattr(hass.config, "language", "zh-Hans")
+    report = UserOverridesReport(
+        errors={"light.py": "SyntaxError: invalid syntax"},
+        unknown=["missing.py"],
+        modified=["plug", "camera", "sensor"],
+        rescued=["plug"],
+        rescue_failed=["camera"],
+        rescue_skipped=["sensor"],
+    )
+    with patch(_TARGET, return_value=report):
+        await async_setup_user_overrides(hass)
+
+    registry = ir.async_get(hass)
+    errors = registry.async_get_issue(DOMAIN, ISSUE_USER_ERROR)
+    details = errors.translation_placeholders["details"]
+    assert "`light.py` 加载失败" in details
+    assert "SyntaxError: invalid syntax" in details
+    assert "`missing.py` 没有对应的型号包" in details
+    modified = registry.async_get_issue(DOMAIN, ISSUE_SHIPPED_MODIFIED)
+    details = modified.translation_placeholders["details"]
+    assert "已复制到 `plug.py`" in details
+    assert "`camera` 复制失败" in details
+    assert "已有 `sensor.py`，未覆盖" in details

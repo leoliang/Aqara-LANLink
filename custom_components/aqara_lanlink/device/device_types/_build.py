@@ -1,9 +1,10 @@
 """Single descriptor constructor: (TraitSpec, platform) -> descriptor.
 
 The one place that turns a trait plus a platform string into a descriptor and
-carries the trait's decoration fields onto it. Two callers:
+carries the trait's decoration fields onto it. Callers:
 
   - _fallback: infers the platform from data_type/writable, then delegates here.
+  - Speaker and window covering composers reuse enum sensor conversion.
   - classify_v3's override pre-pass: passes the trait's EXPLICIT spec.platform,
     making a model overrides.py classification authoritative over composers.
 

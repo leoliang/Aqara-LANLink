@@ -32,6 +32,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .const import DOMAIN
 from .device.descriptors import Effect, LightDescriptor
 from .entity import AqaraEntity, build_descriptor_entities, setup_descriptor_platform
 from .hub.cloud_client import AqaraAuthError
@@ -134,7 +135,13 @@ class AqaraLight(AqaraEntity, LightEntity):
         if effect is None:
             raise HomeAssistantError(
                 f"Unknown effect {effect_name!r}; available: "
-                f"{sorted(self._effects_by_name)}"
+                f"{sorted(self._effects_by_name)}",
+                translation_domain=DOMAIN,
+                translation_key="light_effect_unknown",
+                translation_placeholders={
+                    "effect": effect_name,
+                    "available": ", ".join(sorted(self._effects_by_name)),
+                },
             )
         if effect.seq_id is not None:
             # Dynamic scene: cloud-mediated activation. Wrap cloud-client
@@ -142,7 +149,10 @@ class AqaraLight(AqaraEntity, LightEntity):
             if self.hub.cloud_client is None:
                 raise HomeAssistantError(
                     f"Aqara cloud client not initialised; cannot activate dynamic "
-                    f"effect {effect_name!r}"
+                    f"effect {effect_name!r}",
+                    translation_domain=DOMAIN,
+                    translation_key="light_effect_client",
+                    translation_placeholders={"effect": effect_name},
                 )
             await self.device.async_write({desc.power_attr: "1"})
             try:
@@ -154,7 +164,10 @@ class AqaraLight(AqaraEntity, LightEntity):
             except (AqaraAuthError, aiohttp.ClientError) as exc:
                 raise HomeAssistantError(
                     f"Aqara cloud unreachable while activating effect "
-                    f"{effect_name!r}: {exc}"
+                    f"{effect_name!r}: {exc}",
+                    translation_domain=DOMAIN,
+                    translation_key="light_effect_cloud",
+                    translation_placeholders={"effect": effect_name, "error": str(exc)},
                 ) from exc
         else:
             # Static scene: write color_temp + brightness via LANLink.

@@ -24,11 +24,14 @@ from ..const import DOMAIN
 from ..device.catalog import package_for_model
 from ..device.overlay import Overlay
 from ..device.traits import TraitSpec
+from ..zh_catalog import is_zh_hans
 
 _LOGGER = logging.getLogger(__name__)
 
 
-def render_overlay(overlay: Overlay, *, model: str | None) -> str:
+def render_overlay(
+    overlay: Overlay, *, model: str | None, zh: bool = False,
+) -> str:
     """Render the overlay (optionally restricted to one model) as a
     draft Python snippet.
     """
@@ -37,16 +40,25 @@ def render_overlay(overlay: Overlay, *, model: str | None) -> str:
     else:
         models = sorted(overlay._traits.keys())
     if not models:
+        if zh:
+            return f"# {model} 没有可导出的本地条目。" if model else "# 没有可导出的本地条目。"
         return _no_entries_message(model)
-    sections = [_render_model_section(overlay, m) for m in models]
+    sections = [_render_model_section(overlay, m, zh=zh) for m in models]
     return "\n\n".join(sections)
 
 
-def _render_model_section(overlay: Overlay, model: str) -> str:
+def _render_model_section(overlay: Overlay, model: str, *, zh: bool) -> str:
     traits = overlay.traits_for_model(model)
     provenance = overlay.all_provenance().get(model, {})
     pkg = package_for_model(model) or "<package>"
     header = (
+        f"# {model}（型号包 {pkg}）的云端扫描草稿，提交前请先补全。\n"
+        "# 请核对推测的 data_type 和名称，补全 endpoint_id、function_code、trait_code、\n"
+        "# 平台、单位和标签。请用真机确认 LANLink 能上报对应路径，可写属性还能控制设备。\n"
+        f"# 如需本地保留，请保存到 /config/aqara_lanlink/overrides/{pkg}.py 并重启 Home Assistant。\n"
+        f"# 如需贡献，请修改 custom_components/aqara_lanlink/device/models/{pkg}/overrides.py，\n"
+        "# 添加测试后提交 PR。详见 docs/adding-device-support.md。\n"
+        if zh else
         f"# {model} (model package {pkg}) - DRAFT override entries from a\n"
         f"# cloud scan, not PR-ready.\n"
         f"# Each entry has a guessed data_type and a placeholder or generic name,\n"
@@ -58,8 +70,8 @@ def _render_model_section(overlay: Overlay, model: str) -> str:
         f"# Propose upstream: custom_components/aqara_lanlink/device/models/"
         f"{pkg}/overrides.py in a pull request, with tests.\n"
         f"# See docs/adding-device-support.md (Before you open a PR).\n"
-        f"OVERRIDES: dict[str, TraitSpec | None] = {{"
     )
+    header += "OVERRIDES: dict[str, TraitSpec | None] = {"
     rows: list[str] = []
     for pid in sorted(traits):
         spec = traits[pid]
@@ -121,7 +133,9 @@ def _no_entries_message(model: str | None) -> str:
     return f"# Overlay has no overlay entries for {model}."
 
 
-def render_resource_id_map(model: str, resource_id_map: dict[str, str]) -> str:
+def render_resource_id_map(
+    model: str, resource_id_map: dict[str, str], *, zh: bool = False,
+) -> str:
     """Render the owner-discovered wire_path -> resource_id pairs (Part 1).
 
     `resource_id_map` is `{wire_path: rid}`, harvested from an OWNED device's
@@ -130,8 +144,14 @@ def render_resource_id_map(model: str, resource_id_map: dict[str, str]) -> str:
     entry before it is useful.
     """
     if not resource_id_map:
+        if zh:
+            return f"# {model} 未发现属性路径与资源 ID 的对应关系。"
         return f"# {model} - no wire_path<->rid pairs discovered."
     header = (
+        f"# {model} 属性路径与资源 ID 对照表，来自设备的 qlink/trait/read propertyId。\n"
+        "# 此表仅供参考。请编写 SettingSpec 并用真机验证写入资源 ID 后设备是否响应，\n"
+        "# 成功时也可能返回 result: null。详见 docs/adding-device-support.md。\n"
+        if zh else
         f"# {model} - wire_path -> resource_id pairs read from an OWNED "
         f"device's\n"
         f"# qlink/trait/read propertyId (authoritative pairing). Reference data,\n"
@@ -140,8 +160,8 @@ def render_resource_id_map(model: str, resource_id_map: dict[str, str]) -> str:
         f"# the rid write actuates the device (it acks with result: null even\n"
         f"# when it works).\n"
         f"# See docs/adding-device-support.md (Adding local device settings).\n"
-        f"RESOURCE_IDS: dict[str, str] = {{"
     )
+    header += "RESOURCE_IDS: dict[str, str] = {"
     rows = [
         f"    {_quote(wire_path)}: {_quote(resource_id_map[wire_path])},"
         for wire_path in sorted(resource_id_map)
@@ -162,10 +182,11 @@ async def async_handle_export(hass: HomeAssistant, call: ServiceCall) -> None:
     entry = entries[0]
     overlay: Overlay = entry.runtime_data.overlay
     model = call.data.get("model")
-    rendered = render_overlay(overlay, model=model)
+    zh = is_zh_hans(hass)
+    rendered = render_overlay(overlay, model=model, zh=zh)
     pn.async_create(
         hass,
         rendered,
-        title="Aqara LAN Link overlay export",
+        title="Aqara LANLink 本地配置导出" if zh else "Aqara LAN Link overlay export",
         notification_id=f"aqara_lanlink_overlay_export_{entry.entry_id}",
     )

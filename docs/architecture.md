@@ -10,9 +10,10 @@ This document is the deep "how it works" reference for the Aqara LANLink integra
 
 Aqara LANLink is a local-push integration. At steady-state runtime, device state is pushed from the hub to Home Assistant over a persistent, encrypted TCP connection. There is no polling: HA reacts to what the hub sends.
 
-The cloud is contacted at three points: during config-flow setup, on every HA startup or entry reload, and on every tunnel reconnect or topology change. At startup and on reconnect the integration calls the cloud to re-arm the hub's push subscription, seed current trait values, and fetch light effects. What is fully local is the steady state: once connected and subscribed, individual device state changes are pushed over the LAN with no cloud round-trip.
-
-The one-line trade-off: the cloud is required at setup and on every reconnect/reload, but individual device state changes never leave the local network.
+The integration uses Aqara cloud services for setup, subscription recovery
+and selected features. Live reports and ordinary writes travel directly
+between HA and the hub. See section 10 for calls that can still occur while
+the tunnel is active.
 
 The integration does not claim to expose the complete Aqara feature set. Coverage is limited by the reverse-engineered catalogue and the traits that the LANLink protocol surfaces for each model.
 
@@ -26,7 +27,7 @@ Adding a hub proceeds through these steps:
 
 1. **user** -- mDNS discovery runs automatically. If one or more Aqara hubs are found and verified, a picker is shown. If discovery finds nothing, a manual form requests the hub IP and DID.
 
-2. **credentials** -- Accepts either (a) an Aqara account email + password + region (the flow calls the cloud login endpoint to exchange them for a `user_id` and `token`) or (b) a directly pasted `user_id` + `token` that bypasses cloud login entirely. Either path is then validated by performing a one-shot LANLink checkin against the hub (10 s budget). Only the token is carried forward; the password is discarded after the exchange.
+2. **credentials** -- Accepts either (a) an Aqara account email + password + region (the flow calls the cloud login endpoint to exchange them for a `user_id` and `token`) or (b) a directly pasted `user_id` + `token` that bypasses cloud login entirely. Either path is then validated by performing a one-shot LANLink checkin against the hub (10 s budget). The integration discards the account password after the exchange.
 
 3. **confirm** -- A cloud device-count preview is fetched and displayed. The user confirms to create the config entry. The entry stores the hub IP, DID, model, account email hint, region, `user_id`, and `token`.
 
@@ -40,7 +41,7 @@ When a subentry is created it stores `did`, `model`, and `_cloud_metadata` (the 
 
 ### Credential storage
 
-Only the `token` (not the password) is persisted in the config entry. If the token is rejected at runtime, HA raises a re-auth Repair issue that guides the user through the `reauth_confirm` step to supply fresh credentials. A `reconfigure` flow is also available for user-initiated credential updates.
+The config entry retains the user ID and token for future sessions. If the token is rejected at runtime, HA raises a re-auth Repair issue that guides the user through the `reauth_confirm` step to supply fresh credentials. A `reconfigure` flow is also available for user-initiated credential updates.
 
 ---
 
@@ -61,7 +62,15 @@ The hub pushes a frame for each trait state change. Each frame carries a sub-dev
 
 ### Push subscription and initial seeding
 
-The hub's push subscription is per-tunnel-connection: it is lost on every reconnect and must be re-armed. At setup, and again after every reconnect and after topology growth, the integration calls a cloud trait-read endpoint for each catalogued wire path, requesting subscription at the same time. The response also carries each trait's current value, which is seeded into the device so entities show state immediately rather than waiting for the next push.
+Each tunnel connection needs a push subscription. HA requests it through
+the cloud trait-read endpoint, which can return current values in the same
+response. At setup, the device holds initial values until entities register.
+
+After a reconnect, HA tries to renew subscriptions and refresh readable
+traits for the hub itself and its sub-devices. A successful refresh updates
+registered entities. A read that fails cannot confirm a cached state. The
+refresh does not replay transient events such as a doorbell ring. Settings
+keyed by resource ID follow a separate path (section 12).
 
 ### Topology
 
@@ -119,7 +128,7 @@ data.json + overrides.py   per-install overlay
                    v
          HA platform entities
          (binary_sensor, button, camera, event, light,
-          number, select, sensor, switch)
+          number, select, sensor, switch, text, time)
 ```
 
 The pipeline steps in detail:
@@ -199,14 +208,24 @@ The shipped catalogue records which region's cloud spec a model's trait data was
 
 ### What is stored
 
-Only the `token` (not the password) is persisted in the HA config entry. The password is exchanged once for a token at config-flow time and never written to disk.
+HA retains the hub and device configuration, user ID, token, region and
+any supplied account email. The integration discards the account password
+after login. Camera options and `go2rtc.yaml` can contain RTSP credentials.
 
 ### What leaves the local network and when
 
-- **Config-flow time:** cloud login (email/password path only) and device enumeration/preview. These happen when the user runs the config-flow wizard to add the hub or a device subentry.
-- **Every HA startup / reload / reconnect:** per-device subscribe+seed (re-arming the push subscription and fetching current trait values), light-effects enrichment, and a one-shot rid-keyed setting seed (`res/query/by/resourceId`) for any model that declares settings. These calls happen on every entry load and after every tunnel reconnect or topology change, not only during the initial config-flow.
-- **Steady-state runtime:** nothing leaves the local network. Individual device state changes are pushed from the hub over the LAN; write commands - including rid-keyed device-setting writes - are sent directly over the LANLink TCP session with no cloud relay.
-- **If `scan_device` is invoked:** one additional cloud round-trip for the trait scan, plus a second best-effort cloud read of the model's catalogue wire paths for resource-ID discovery (see section 12 and [services.md](services.md)).
+- **Setup.** The wizard uses the cloud for password login, device enumeration
+  and camera configuration hints. Supplying a token skips the password login.
+- **Startup or reload.** HA requests subscriptions and current trait values.
+  It also looks up light effects and reads applicable device settings and
+  composite settings.
+- **Subscription recovery.** A reconnect, topology growth or prolonged silence
+  can trigger another cloud subscription and trait read.
+- **Feature calls.** Dynamic light scenes, PTZ authentication, preset lookups
+  and `scan_device` use the cloud. A scan can also request resource IDs.
+- **Local operations.** The hub pushes live reports over the LAN. Ordinary
+  controls and resource-ID writes travel over the LANLink tunnel. The hub
+  firmware and independent services may have their own network activity.
 
 ### Unofficial status
 
@@ -263,7 +282,7 @@ Settings receive no local push reports: reports are wire-path-keyed, settings ar
 
 LIMITATION: a change made in the Aqara app while Home Assistant is running is not reflected until the integration reloads; there is no continuous polling of settings. A change made from Home Assistant appears immediately.
 
-DEFERRAL: a LAN-only install with no cloud configured currently shows these entities without seeded state until the first write (they are not marked `assumed_state`). The cloud-seeded path ships now; the LAN-only refinement is future work.
+If the cloud read fails during setup, a setting can remain unknown until a successful write or reload. Fully offline startup is still a development goal.
 
 ---
 

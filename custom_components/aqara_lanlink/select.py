@@ -78,6 +78,8 @@ class AqaraSelect(AqaraEntity, SelectEntity):
     def __init__(self, hub, device, subentry, descriptor: SelectDescriptor):
         super().__init__(hub, device, subentry, descriptor)
         self.entity_description = descriptor
+        # Keep options and service inputs stable. HA localizes their display.
+        self._attr_translation_key = descriptor.translation_key or "catalogue"
         self._attr_options = [label for label, _ in descriptor.options_map]
         self._attr_current_option = None
 

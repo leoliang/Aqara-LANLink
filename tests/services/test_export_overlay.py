@@ -124,3 +124,16 @@ def test_render_header_unknown_package_placeholder():
     ):
         out = render_overlay(_populated_overlay(), model="lumi.test")
     assert "/config/aqara_lanlink/overrides/<package>.py" in out
+
+
+def test_chinese_export_preserves_executable_snippet_and_wire_values():
+    from custom_components.aqara_lanlink.services.export_overlay import render_resource_id_map
+
+    for render in (
+        lambda zh: render_overlay(_populated_overlay(), model=None, zh=zh),
+        lambda zh: render_resource_id_map("lumi.test", {"4.143.32952": "1.2.3"}, zh=zh),
+    ):
+        english, chinese = render(False), render(True)
+        assert "草稿" in chinese or "参考" in chinese
+        assert chinese[chinese.index("\n    "):] == english[english.index("\n    "):]
+    assert "没有" in render_overlay(Overlay(), model=None, zh=True)

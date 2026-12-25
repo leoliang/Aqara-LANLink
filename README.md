@@ -1,50 +1,56 @@
 # Aqara LANLink - local control Home Assistant integration for Aqara devices
 
-A local-push Home Assistant integration for Aqara hubs,
-their sub-devices, and cameras giving local control over the network LAN, using the reverse-engineered Aqara LANLink and P2P protocols.
+English · [简体中文](README.zh-CN.md)
 
-Device state is pushed from the hub to Home Assistant over a persistent encrypted TCP LAN connection; no polling or cloud roundtrip.
+Aqara LANLink connects Home Assistant (HA) to Aqara hubs, their sub-devices
+and supported cameras. Hubs push state changes over a persistent, encrypted
+TCP connection on your LAN.
 
-Aqara does not endorse or support this integration. The LANLink protocol was reverse-engineered from Aqara app and firmware; future firmware updates may break compatibility without warning.
-
-**Note: This integration is currently in a beta development state.**
+**This fork is in beta. Version 0.6.0 has not been released.** It uses the
+same integration domain (`aqara_lanlink`) as the
+[upstream project](https://github.com/absent42/Aqara-LANLink). Install one
+copy per HA instance. Aqara does not endorse or support this integration.
+Firmware updates can break compatibility with the reverse-engineered protocols.
 
 ## Features
 
-- **~379 Aqara device models supported** out of the box, from a shipped device catalogue.
-- **Local push, no polling** - device state is pushed from the hub over a persistent encrypted LANLink tunnel; state changes reach Home Assistant with no cloud round-trip.
-- **Multiple Aqara hubs in a cluster**, and mutliple hubs bound to different regions.
+- **Device catalogue** with about 380 model entries. Hardware coverage varies by model and firmware.
+- **Local push** - the hub sends state changes directly to Home Assistant over an encrypted LANLink tunnel.
+- **Multiple Aqara hubs in a cluster**, and multiple hubs bound to different regions.
 - **Multiple entity types** - switches, sensors, binary sensors, lights, numbers, selects, buttons, and events are derived from each device's catalogue with names, values and labels.
 - **Local device settings** - sub-device configuration settings (child lock, indicator light, button mode, power-off memory, max power, find/restart etc) are exposed as switch, select, number, text, and button entities and written fully locally over LANLink by resource ID.
-- **Cameras and doorbells** - RTSP streaming via go2rtc, doorbell ring events, motion/occupancy/gesture etc detection events and sensors, and two-way audio (talk-back) through the go2rtc backchannel.
+- **Cameras and doorbells** - RTSP streaming, doorbell ring events, motion/occupancy/gesture etc detection events and sensors, and two-way audio (talk-back) through the go2rtc backchannel.
 - **Local camera PTZ** - pan/tilt/zoom and saved-position presets for supported cameras, as buttons, a preset selector, and services.
 - **Rich lights** - brightness, colour temperature, and full colour fused into a single light entity, plus Aqara and user created dynamic and static effects in the effect picker.
-- **Privacy-conscious** - only a session token is stored, never your password; steady-state operation stays on your LAN.
+- **Account credentials** - the integration uses a session token and discards your Aqara account password after login.
 - **Contributor-friendly device support** - per-model overrides for labels, entity types and more, plus a manual cloud discovery service (`scan_device`) whose findings can be exported as draft overrides and resource-ID pairs for contributors to complete and test.
-- **Self-healing and guided** - automatic reconnect, push-liveness recovery, and Home Assistant Repairs that flag stalled hubs or newly discovered device capabilities.
+- **Self-healing and guided** - automatic reconnect, push-liveness recovery, and Home Assistant Repairs for newly discovered device capabilities.
 
 ## How it works
 
-The integration creates an encrypted tunnel between Home Assistant and an Aqara hub using a reverse engineered version of Aqara's LANLink protocol.
+Ordinary commands such as turning on a light travel from HA to the hub over
+LANLink. Once subscribed, HA receives live reports from the hub without a
+cloud round trip for each change.
 
-Once the tunnel is in place individual sub-device state changes and automations operate fully locally with every read and write going over the LAN network tunnel to and from the hub which then relays them locally to the sub-devices, with no roundtrip via the Aqara cloud servers.
+**The integration still uses Aqara cloud services.**
 
-The cloud is still required at two points:
+- During setup, HA signs in or uses a supplied token and requests the device list.
+- On startup or reload, it requests push subscriptions and current values.
+  It also fetches applicable device settings and light effects.
+- After reconnecting, it requests subscriptions again and tries to refresh
+  readable state for the hub itself and its sub-devices. New devices in the
+  topology or prolonged silence can also trigger a subscription request.
+- Device scans, dynamic light scenes, camera PTZ authentication and preset
+  lookups can also contact the cloud.
 
-- **Setup** - Adding a hub or a device makes a small number of HTTPS calls to
-  Aqara's regional API: a login (to exchange credentials for a session token),
-  sub-device enumeration (to build the device picker), and a light-effects fetch
-  for lights.
-- **Each restart and reconnect** - On every Home Assistant restart, the
-  integration re-arms the local push subscription and seeds current device
-  values from the cloud before switching to local-only steady-state operation.
+During an outage, an existing local subscription may keep working. A restored
+connection alone does not confirm current state. Entities may show old or
+unknown values until a fresh read or report arrives. Refreshing state does
+not replay missed button presses or doorbell rings.
 
-If Aqara's cloud is unreachable when Home Assistant restarts, devices may come
-up without freshly seeded state until the first push from the device. Once
-connected and subscribed, cloud availability has no effect on state updates or
-control.
-
-Only a session token (not your password) is stored in the config entry.
+HA stores the user ID, token and configuration details. Camera settings and
+`go2rtc.yaml` can contain RTSP credentials. Protect your configuration and
+backups.
 
 For a deeper look at the workings and protocol details, see
 [docs/architecture.md](docs/architecture.md).
@@ -52,40 +58,36 @@ For a deeper look at the workings and protocol details, see
 ## Requirements
 
 - Home Assistant 2025.4.0 or later.
-- An Aqara hub that supports LAN Control. The **M3 (firmware 4.5.50_0019/4.5.60_0017)** has been tested; other `lumi1.` hubs may work but are unvalidated.
+- An Aqara hub that supports LAN Control. Upstream reports testing the M3 on firmware 4.5.50_0019 and 4.5.60_0017. Long-term offline operation on the mainland China M3 remains unverified.
 - **Hub Cluster** and **LAN Control** enabled on the hub. In the Aqara Home app, open your profile settings and enable the Hub Cluster/LAN Control options. Without it the hub
   will not accept the encrypted LANLink session.
 - An Aqara account (email + password), or a user ID + session token
-  obtained externally. Only the resulting session token is stored; credentials
-  are not retained.
-- go2rtc (optional, required for camera streaming and two-way audio). The
-  integration declares it as an `after_dependency`. Live two-way audio needs a
-  go2rtc that loads `<config>/go2rtc.yaml`; Home Assistant's built-in go2rtc
-  does not, so on most installs this means running go2rtc separately, for
-  example the go2rtc app. See
+  obtained externally. Select the region associated with your Aqara account.
+- For two-way audio, run a separate go2rtc instance that loads
+  `<config>/go2rtc.yaml` and can execute the audio bridge. See
   [Which go2rtc to use](docs/services.md#which-go2rtc-to-use).
 
 ## Installation
 
 ### HACS (custom repository)
 
-[![Open HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=absent42&repository=Aqara-LANLink&category=Integration)
+To try the unreleased development version, use the manual installation below.
+For HACS, first check that the desired [release of this fork](https://github.com/leoliang/Aqara-LANLink/releases)
+includes `aqara_lanlink.zip`.
 
-The integration is not yet in the default HACS catalogue. Add it as a custom
-repository:
-
-1. Click the **Open HACS** button above and confirm the custom repository
-   prompt. Alternatively, in HACS open the three-dot menu, choose **Custom
-   repositories**, paste `https://github.com/absent42/Aqara-LANLink`, and
-   select **Integration** as the type.
-2. Search HACS for "Aqara LANLink" and install it.
-3. Restart Home Assistant.
-4. Proceed to Configuration below.
+1. Open the HACS menu and select **Custom repositories**.
+2. Enter `https://github.com/leoliang/Aqara-LANLink` and select **Integration**.
+3. Search for **Aqara LANLink**, check the repository owner and version, then download it.
+4. Restart Home Assistant and continue to Configuration.
 
 ### Manual install
 
-1. Copy the `custom_components/aqara_lanlink/` directory into your Home
-   Assistant configuration directory:
+If upgrading, back up HA first. Preserve the existing hub and device entries
+and replace the component files as a unit. Check that HACS updates use the
+intended source.
+
+1. Download the source for your chosen branch or commit and copy the entire
+   `custom_components/aqara_lanlink/` directory into the layout below.
 
    ```
    <config>/
@@ -101,23 +103,17 @@ repository:
 
 ## Configuration
 
-Configuration is a two-step process: add the hub first, then add devices as
-sub-entries.
+Add the hub first, then add devices as sub-entries.
 
 ### Step 1 - Add the hub
 
 1. Go to **Settings > Devices & Services > Add Integration**.
 2. Search for and select **Aqara LANLink**.
-3. Click **Add hub**. If your hub is on the same LAN as Home Assistant it will appear in a
-   discovered list. Select it. If it does not appear, select **Enter manually**
-   and type the hub's IP address and DID (visible in the
-   Aqara app under hub settings; starts with `lumi1.`).
-5. On the credentials step, enter either:
-   - Your Aqara account email, password, and region (exchanged for a session
-     token; credentials are not stored), or
-   - A user ID and token pasted directly, to skip the cloud login step.
-6. Confirm the hub details. A preview of how many devices belong to this hub is
-   shown if the cloud is reachable.
+3. Select a discovered hub or enter its IP address and DID manually.
+   The DID is visible in the Aqara app under hub settings.
+4. Choose your account region. Enter your Aqara email and password or supply
+   a user ID and token to skip the password login.
+5. Confirm the hub details. The preview shows a device count when available.
 
 The hub entry is created and Home Assistant connects immediately.
 
@@ -125,35 +121,35 @@ The hub entry is created and Home Assistant connects immediately.
 
 1. On the integration card click **Add device** (or open the hub entry and click
    **Add device** from there).
-2. The integration queries the cloud for the list of sub-devices paired to this
-   hub. Supported devices appear in a picker.
+2. The integration queries the cloud and displays eligible devices in a picker.
 3. Select a device and click **Next**. Cameras prompt for RTSP credentials in a
    follow-up step.
 4. Repeat for each device you want to add.
 5. Reload the integration to create the device entities. For two-way audio,
    restart the go2rtc that loads `go2rtc.yaml` so it picks up the new stream.
 
-Re-authentication: if the Aqara cloud no longer accepts the stored session
-token (e.g. during the subscribe and seed re-arm), Home Assistant surfaces a
-re-authentication prompt on the integration card. Enter fresh credentials
-there; the hub entry is updated and reloaded automatically.
+If Aqara rejects the stored session token, enter fresh credentials at the
+re-authentication prompt on the integration card. HA updates the existing
+entry and reloads it automatically.
 
 ## Usage overview
 
-Once a device is added, entities appear automatically. About 379 device models
-are catalogued and will light up with friendly names and labelled controls out
-of the box. See [docs/catalogue/index.md](docs/catalogue/index.md) for the live
-list.
+After adding a device, verify both directions. Send a command from HA and
+check the physical device. Then operate it manually and watch for a state
+change in HA. For automations, use the entity ID, state and attributes shown
+in **Developer Tools > States**. The interface supports English and Simplified
+Chinese. Dashboard language follows your profile. Dynamic catalogue names
+use the HA system language. Reload the integration after changing that setting.
+Some device names and catalogue labels may retain their original text.
 
 Cameras support RTSP streaming and two-way audio via the
 [AlexxIT WebRTC custom card](https://github.com/AlexxIT/WebRTC) with a `url:`
 stream reference (not `entity:`). The integration auto-registers a go2rtc
 stream named `aqara_lanlink_<camera-IP-with-dots-as-underscores>` (e.g. camera
 at 192.168.1.50 -> `aqara_lanlink_192_168_1_50`). PTZ-capable cameras
-additionally get pan/tilt/zoom buttons, a preset selector, and a single
-`aqara_lanlink.ptz` service (one `command` field covers move/stop/zoom/preset,
-so the WebRTC card can drive PTZ); this requires the
-camera IP to be set in the integration options - see
+expose the controls supported by the model. The `aqara_lanlink.ptz` service
+accepts a `command` for movement, stop, zoom or preset recall. Check the
+camera IP and cloud login before use. See
 [docs/ptz.md](docs/ptz.md). For all available services
 (`scan_device`, `export_overlay`, `play_audio_file`, and the PTZ service) see
 [docs/services.md](docs/services.md).
@@ -164,27 +160,20 @@ to trigger a re-scan without removing and re-adding the device. See
 
 ## Device support
 
-Around 379 device models are catalogued. Catalogued devices render with friendly
-entity names, labelled enum options, and correct units immediately on add. 
-Uncatalogued devices may still work through auto-discovery: entities appear with
-names derived from the wire trait id and raw enum values rather than friendly
-labels.
+Look up your exact model in the [device catalogue](docs/catalogue/index.md).
+Most entries have not been tested on hardware. Some controls may be missing,
+mislabelled or ineffective. For an uncatalogued device, review the proposed
+traits during setup. Labels may still show raw identifiers.
 
-The live device list is at [docs/catalogue/index.md](docs/catalogue/index.md).
-
-Most of these devices are currently untested with the integration and may create 
-incorrect or non-functioning entities. An override mechanism is provided to correct 
-or improve the auto-created entities. In time the device catalogue is hoped to be 
-improved through user contributions.
-
-The integration does not claim to expose the complete Aqara feature set. Coverage is limited by the reverse-engineered catalogue and the traits that Aqara's LANLink protocol supports for each model. 
+Coverage depends on the firmware, the catalogue and the capabilities the
+device exposes over LANLink.
 
 To add or improve support for a device, see
 [docs/adding-device-support.md](docs/adding-device-support.md).
 
 ## Documentation
 
-Full documentation lives under [docs/](docs/README.md):
+Find the [English documentation](docs/README.md) and [简体中文指南](README.zh-CN.md) here.
 
 - [docs/architecture.md](docs/architecture.md) - protocol and session lifecycle
 - [docs/catalogue/index.md](docs/catalogue/index.md) - supported device list
@@ -192,7 +181,7 @@ Full documentation lives under [docs/](docs/README.md):
 - [docs/adding-device-support.md](docs/adding-device-support.md) - adding or
   improving a device
 - [docs/faq.md](docs/faq.md) - frequently asked questions
-- [docs/troubleshooting.md](docs/troubleshooting.md) - troubleshooting and known limimitations
+- [docs/troubleshooting.md](docs/troubleshooting.md) - troubleshooting and known limitations
 
 ## Contributing
 
@@ -205,6 +194,6 @@ MIT. See [LICENSE](LICENSE).
 
 ## Support
 
-_If you want to support this project please_
+Support the upstream author.
 
 [!["Buy Me A Coffee"](https://www.buymeacoffee.com/assets/img/custom_images/yellow_img.png)](https://www.buymeacoffee.com/absent42)

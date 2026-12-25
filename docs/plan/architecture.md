@@ -4,10 +4,10 @@
 
 国内分支独立维护，保留 Aqara LANLink 名称和 `aqara_lanlink` 域，兼容 [Home Assistant 2025.4.0 起的版本](../../hacs.json)。以下区分当前行为、已确认目标和建议实现，离线能力仍需实机验证。
 
-## 现有代码与缺口
+## v0.6.0 开发版的实现与缺口
 
-- [网关协调器](../../custom_components/aqara_lanlink/hub/coordinator.py)负责会话、读写和按设备标识（DID）分发。注册处理器时会放出暂存报告，此时[设备层](../../custom_components/aqara_lanlink/device/base.py)可能尚未绑定实体，导致状态丢失。现有初值只在注册时消费一次，重连后再次写入初值也可能无效。
-- [集成入口](../../custom_components/aqara_lanlink/__init__.py)在启动时通过云端订阅并取值。重连、拓扑增长和长时间静默都可能触发重订阅。当前目标列表只在子设备循环中填充，稍后构建的网关自身未加入。并发触发时直接返回，也可能漏掉更新的会话。
+- [网关协调器](../../custom_components/aqara_lanlink/hub/coordinator.py)负责会话、读写和按设备标识（DID）分发。握手期间的上报在连接确认后投递。实体尚未绑定时，[设备层](../../custom_components/aqara_lanlink/device/base.py)保留各属性最新状态，绑定后优先于初值交付。事件不从快照重放。
+- [集成入口](../../custom_components/aqara_lanlink/__init__.py)在启动时通过云端订阅并取值。重连、拓扑增长和长时间静默都可能触发重订阅。网关自身与子设备一起刷新。新连接或拓扑增长使在途查询失效，恢复任务合并处理后续请求。补读不会覆盖等待期间同一属性的实时上报。
 - [设备选择器](../../custom_components/aqara_lanlink/config_flow.py)一次添加一台，云端清单目前只请求首批 300 条。[实体基类](../../custom_components/aqara_lanlink/entity.py)用子条目 ID 和描述符键生成唯一标识，网关自身使用 `self_<did>` 前缀。
 
 ## 联网边界

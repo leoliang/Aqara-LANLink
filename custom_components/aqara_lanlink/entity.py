@@ -30,6 +30,7 @@ from homeassistant.helpers.entity import Entity
 from .const import DOMAIN
 from .device.base import Device
 from .device.descriptors import AnyDescriptor
+from .zh_catalog import is_zh_hans, translate_label
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -44,6 +45,7 @@ class AqaraEntity(Entity):
     """Base class for every Aqara LANLink entity."""
 
     _attr_has_entity_name = True
+    _catalogue_object_id: str | None = None
 
     def __init__(
         self,
@@ -70,6 +72,9 @@ class AqaraEntity(Entity):
             )
         if descriptor is not None:
             self._attr_unique_id = f"{subentry.subentry_id}_{descriptor.key}"
+            name = getattr(descriptor, "name", None)
+            if isinstance(name, str) and not getattr(descriptor, "translation_key", None):
+                self.set_catalogue_name(name)
         else:
             self._attr_unique_id = f"{subentry.subentry_id}_{unique_id_suffix}"
         # Omit the hub link when the entity's own device IS the hub
@@ -94,6 +99,19 @@ class AqaraEntity(Entity):
             else:
                 device_info_kwargs["via_device"] = (DOMAIN, hub.did)
         self._attr_device_info = DeviceInfo(**device_info_kwargs)
+
+    def set_catalogue_name(self, *parts: str) -> None:
+        """Localize generated labels without editing descriptors or registry names."""
+        self._catalogue_object_id = " ".join(parts)
+        if is_zh_hans(getattr(self.hub, "hass", None)):
+            self._attr_name = " ".join(translate_label(part) for part in parts)
+        else:
+            self._attr_name = self._catalogue_object_id
+
+    @property
+    def suggested_object_id(self) -> str | None:
+        """Keep the catalogue label as HA's original object ID suggestion."""
+        return self._catalogue_object_id or super().suggested_object_id
 
     @property
     def device_info(self) -> DeviceInfo | None:

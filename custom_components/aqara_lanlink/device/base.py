@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from time import monotonic_ns
 from typing import Any, ClassVar
 
+from ..zh_catalog import is_zh_hans, translate_label
 from . import catalog
 from .descriptors import (
     AnyDescriptor,
@@ -701,7 +702,9 @@ class Device:
         return None
 
 
-def resolve_subentry_metadata(subentry: Any) -> tuple[str, str, str, str]:
+def resolve_subentry_metadata(
+    subentry: Any, *, hass: Any = None,
+) -> tuple[str, str, str, str]:
     """Resolve MODEL / PARENT_DID / MANUFACTURER / DISPLAY_NAME for a subentry.
 
     Used by the auto-derived device subclasses (the stock dispatch targets when
@@ -712,7 +715,7 @@ def resolve_subentry_metadata(subentry: Any) -> tuple[str, str, str, str]:
     - PARENT_DID: cloud_metadata['parentDeviceId'] (empty for top-level/hub)
     - MANUFACTURER: catalog.get_display_metadata, else "Aqara"
     - DISPLAY_NAME: cloud_metadata['deviceName'] (often English) > catalog
-      display_name (often Chinese) > MODEL string
+      display_name (localized for the server language) > MODEL string
     """
     try:
         cloud_record = subentry.data.get("_cloud_metadata", {}) or {}
@@ -747,6 +750,8 @@ def resolve_subentry_metadata(subentry: Any) -> tuple[str, str, str, str]:
         display_name = cloud_name
     elif catalog_metadata is not None:
         display_name = catalog_metadata.display_name
+        if is_zh_hans(hass):
+            display_name = translate_label(display_name)
     else:
         display_name = model
     return model, parent_did, manufacturer, display_name
@@ -765,7 +770,9 @@ class AutoDerivedDevice(Device):
     """
 
     def __init__(self, coordinator: Any, subentry: Any, derived: Iterable[AnyDescriptor]) -> None:
-        model, parent_did, manufacturer, display_name = resolve_subentry_metadata(subentry)
+        model, parent_did, manufacturer, display_name = resolve_subentry_metadata(
+            subentry, hass=getattr(coordinator, "hass", None),
+        )
         self.MODEL = model
         self.PARENT_DID = parent_did
         self.MANUFACTURER = manufacturer
