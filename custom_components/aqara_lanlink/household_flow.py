@@ -52,7 +52,7 @@ _STATUS = {
     "updated": ("Updated", "已更新"),
     "skipped": ("Not selected", "未选择"),
     "failed": ("Could not save, check device and area", "保存失败，请核对设备和区域"),
-    "stale": ("Changed locally, review again", "本地已变更，请重新预览"),
+    "stale": ("Device or connection changed, review again", "设备或连接状态已变化，请重新预览"),
 }
 
 

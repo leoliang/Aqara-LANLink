@@ -106,7 +106,7 @@ async def test_partial_sync_keeps_edits_identity_and_prior_baselines(hass, entry
     state = device_state(hass, entry, _RECORD["did"])
     assert state.area_id == local.id and state.synced_area_id == target.id
     assert state.name == sub.title == state.synced_name == "书房窗帘"
-    assert registry.async_get(device.id).name_by_user == "书房窗帘"
+    assert registry.async_get(device.id).name_by_user is None
     assert state.subentry_id == sub.subentry_id and sub.unique_id == _RECORD["did"]
     assert registry.async_get(device.id).id == device.id
     current = entities.async_get(entity.entity_id)

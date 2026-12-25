@@ -82,6 +82,17 @@ def _other_devices(hass: HomeAssistant, entry: ConfigEntry) -> set[str]:
     }
 
 
+def _reachable(entry: ConfigEntry, record: Record) -> bool:
+    """Direct children and devices still relayed through this hub can be added."""
+    parent = record.get("parentDeviceId")
+    if parent == entry.data[CONF_HUB_DID]:
+        return True
+    runtime = getattr(entry, "runtime_data", None)
+    hub = getattr(runtime, "hub", None)
+    topology = getattr(hub, "lanlink_topology_dids", frozenset())
+    return record["did"] in topology or (isinstance(parent, str) and parent in topology)
+
+
 def _eligibility(model: str, overlay: Overlay) -> str:
     """Batch creation cannot run the single-device scan or credential steps."""
     cls = registry.get_device_class(model)
@@ -104,8 +115,6 @@ def preview(
     all_dids = {did for home in homes.values() for did in home}
     runtime = getattr(entry, "runtime_data", None)
     hub_did = entry.data[CONF_HUB_DID]
-    hub = getattr(runtime, "hub", None)
-    topology = getattr(hub, "lanlink_topology_dids", frozenset())
     overlay = getattr(runtime, "overlay", None) or Overlay()
     other = _other_devices(hass, entry)
     eligible: dict[str, str] = {}
@@ -121,10 +130,7 @@ def preview(
         model = record.get("model")
         parent = record.get("parentDeviceId")
         target = area_map.get(str(record.get("positionId") or ""))
-        reachable = (
-            parent == hub_did or did in topology
-            or (isinstance(parent, str) and parent in topology)
-        )
+        reachable = _reachable(entry, record)
         if not isinstance(model, str) or not model:
             status = "incomplete"
         elif did.startswith("virtual."):
@@ -184,7 +190,8 @@ def apply_selection(
         row = rows[did]
         try:
             current = device_state(hass, entry, did)
-            if current != row.before or (choice.add and did in other):
+            lost_relay = choice.add and row.status == "new" and not _reachable(entry, row.record)
+            if current != row.before or lost_relay or (choice.add and did in other):
                 outcomes[did] = "stale"
             elif choice.add and row.status == "new":
                 add_device(hass, entry, row.record, area_id=row.area_id)

@@ -204,7 +204,10 @@ def update_device(
     if device is None:
         device = _register(registry, entry, sub)
     if accept_name and device.name_by_user is not None:
-        fields["name_by_user"] = title
+        # Only an explicit choice may replace a user override. Store the
+        # accepted cloud name as the integration name so future cloud
+        # changes can sync until the user renames the device again.
+        fields["name_by_user"] = None
     changed = _apply(registry, device, **fields)
     saved = hass.config_entries.async_update_subentry(
         entry, sub, title=title, data={**sub.data, _METADATA: metadata, _SYNC: sync},

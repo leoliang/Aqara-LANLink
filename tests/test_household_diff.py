@@ -233,3 +233,32 @@ async def test_relayed_or_parentless_device_is_not_a_confirmed_move(hass, gatewa
     rows = preview(hass, gateway, records, _HOME, {})
     assert rows["relayed"].status == rows["standalone"].status == "existing"
     assert apply_scheduled(hass, gateway, records, _HOME, {}) == ScheduledResult(changed=2)
+
+
+async def test_accept_cloud_name_restores_sync_until_next_local_rename(hass, gateway):
+    """Choosing the cloud value releases the previous HA name override."""
+    add_device(hass, gateway, _record("desk"), area_id=None)
+    _edit(hass, gateway, "desk", name_by_user="My study lamp")
+    records = [_record("desk", deviceName="Office")]
+    rows = preview(hass, gateway, records, _HOME, {})
+    assert rows["desk"].name_conflict
+    assert apply_selection(hass, gateway, rows, {"desk": Selection(name=True)}) == {
+        "desk": "updated",
+    }
+    records = [_record("desk", deviceName="Studio")]
+    assert apply_scheduled(hass, gateway, records, _HOME, {}) == ScheduledResult(changed=1)
+    assert device_state(hass, gateway, "desk").name == "Studio"
+    _edit(hass, gateway, "desk", name_by_user="Desk")
+    assert apply_scheduled(hass, gateway, records, _HOME, {}) == ScheduledResult(conflicts=1)
+    assert device_state(hass, gateway, "desk").name == "Desk"
+
+
+async def test_relay_must_still_be_available_when_confirming(hass, gateway):
+    hub = gateway.runtime_data.hub
+    hub.lanlink_topology_dids = {"relay"}
+    rows = preview(hass, gateway, [_record("lamp", parentDeviceId="relay")], _HOME, {})
+    assert rows["lamp"].status == "new"
+    hub.lanlink_topology_dids = set()
+    outcome = apply_selection(hass, gateway, rows, {"lamp": Selection(add=True)})
+    assert outcome == {"lamp": "stale"}
+    assert not gateway.subentries
