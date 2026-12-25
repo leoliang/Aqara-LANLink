@@ -64,6 +64,60 @@
     "options": {
         "step": {
             "init": {
+                "title": "Aqara LANLink 设置",
+                "menu_options": {
+                    "household": "家庭同步",
+                    "schedule": "定时同步",
+                    "camera": "摄像头配置",
+                    "bridge": "双向对讲"
+                }
+            },
+            "household": {
+                "title": "选择家庭",
+                "description": "正在查看网关 `{hub}` 所属账号的云端清单。数量包括网关和需单独配置的设备。提交预览前不会保存更改。切换家庭并提交后，将替换此网关的房间映射并关闭定时同步。",
+                "data": {
+                    "home_id": "家庭"
+                }
+            },
+            "rooms": {
+                "title": "核对房间映射",
+                "description": "当前家庭为 `{home}`。请选择需要设置或修改映射的房间，留空则沿用现有映射。未映射的房间不会改变设备在 HA 中的原有区域。",
+                "data": {
+                    "rooms": "要映射的房间"
+                }
+            },
+            "area": {
+                "title": "选择 HA 区域",
+                "description": "将房间 `{room}` 映射到已有的 Home Assistant 区域。保存前可以预览变更。",
+                "data": {
+                    "area_id": "Home Assistant 区域"
+                }
+            },
+            "preview": {
+                "title": "预览设备与变更",
+                "description": "网关 `{hub}` · 家庭 `{home}` · 可导入 {count} 台。\n\n提交后保存房间映射，并应用勾选的变更。勾选冲突项会覆盖本地名称或区域，不勾选则保留本地值。云端未找到的设备仍保留在 HA 中。\n\n{details}",
+                "data": {
+                    "add_all": "导入全部可用设备",
+                    "add_devices": "或选择部分设备",
+                    "sync_names": "采用以下云端名称",
+                    "sync_areas": "采用以下区域变更"
+                }
+            },
+            "results": {
+                "title": "同步结果",
+                "description": "已保存 {saved} 项，跳过 {skipped} 项，失败 {failed} 项。已保存的变更立即生效。可以只重试失败项。\n\n{details}",
+                "data": {
+                    "retry": "只重试失败项"
+                }
+            },
+            "schedule": {
+                "title": "定时同步",
+                "description": "家庭 `{home}`。每次同步都需要访问 Aqara 云端，只更新无本地冲突的名称和映射区域。新增、缺失和有冲突的设备将提示人工确认。定时任务不会自动添加或删除设备。",
+                "data": {
+                    "interval_hours": "同步频率"
+                }
+            },
+            "camera": {
                 "title": "摄像头配置",
                 "description": "请填写网关内置摄像头的 IP 地址和 RTSP 凭据。将 IP 地址留空即可自动发现。",
                 "data": {
@@ -90,10 +144,14 @@
         },
         "error": {
             "invalid_host": "请输入有效的 IP 地址或主机名，不能包含空格或特殊字符。",
-            "invalid_bridge_python": "请输入单个解释器名称或路径，不能包含空格或 #。"
+            "invalid_bridge_python": "请输入单个解释器名称或路径，不能包含空格或 #。",
+            "inventory_failed": "无法读取完整清单，未更改本地配置。请提交重试。"
         },
         "abort": {
-            "not_a_camera": "此网关下没有摄像头，无需配置。"
+            "no_households": "此账号下没有找到设备。",
+            "hub_unavailable": "请先加载网关并登录账号，再同步家庭。",
+            "reauth_required": "请重新登录 Aqara 账号后再同步。",
+            "inventory_changed": "网关或同步设置已变化，请重新预览。"
         }
     },
     "config_subentries": {

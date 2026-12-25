@@ -4,11 +4,11 @@
 
 国内分支独立维护，保留 Aqara LANLink 名称和 `aqara_lanlink` 域，兼容 [Home Assistant 2025.4.0 起的版本](../../hacs.json)。以下区分当前行为、已确认目标和建议实现，离线能力仍需实机验证。
 
-## v0.6.0 开发版的实现与缺口
+## v0.7.0 开发版的实现与缺口
 
 - [网关协调器](../../custom_components/aqara_lanlink/hub/coordinator.py)负责会话、读写和按设备标识（DID）分发。握手期间的上报在连接确认后投递。实体尚未绑定时，[设备层](../../custom_components/aqara_lanlink/device/base.py)保留各属性最新状态，绑定后优先于初值交付。事件不从快照重放。
 - [集成入口](../../custom_components/aqara_lanlink/__init__.py)在启动时通过云端订阅并取值。重连、拓扑增长和长时间静默都可能触发重订阅。网关自身与子设备一起刷新。新连接或拓扑增长使在途查询失效，恢复任务合并处理后续请求。补读不会覆盖等待期间同一属性的实时上报。
-- [设备选择器](../../custom_components/aqara_lanlink/config_flow.py)一次添加一台，云端清单目前只请求首批 300 条。[实体基类](../../custom_components/aqara_lanlink/entity.py)用子条目 ID 和描述符键生成唯一标识，网关自身使用 `self_<did>` 前缀。
+- [设备选择器](../../custom_components/aqara_lanlink/config_flow.py)保留单台添加入口。[家庭同步](../zh-CN/household-sync.md)从网关配置进入，云端清单按每页最多 300 条读取。[实体基类](../../custom_components/aqara_lanlink/entity.py)用子条目 ID 和描述符键生成唯一标识，网关自身使用 `self_<did>` 前缀。
 
 ## 联网边界
 
@@ -35,7 +35,11 @@
 
 ## 导入、实体兼容与双语
 
-建议按家庭、房间、设备预览批量导入，验证清单分页完整性。在相应账号和网关范围内用 DID 匹配已有设备，逐项记录结果，允许单独重试失败项。手动同步与可选自动同步共用差异预览和冲突处理，对照上次同步值保留本地命名及区域，缺失设备不自动删除。建议默认关闭定时同步。启用后只自动应用无冲突的变更，有冲突的项目留待用户选择。更新时保留原有子条目和描述符键，避免重建导致身份变化。
+[云端客户端](../../custom_components/aqara_lanlink/hub/cloud_client.py)按 DID 去重，以家庭 ID 和房间 ID 区分同名房间。清单中没有的位置信息按需查询设备详情。未提供家庭名称时显示家庭 ID。未识别家庭只能手动处理。分页中断或总数不一致时不提交部分结果。
+
+[配置向导](../../custom_components/aqara_lanlink/household_flow.py)与[定时任务](../../custom_components/aqara_lanlink/household_schedule.py)复用[差异计算](../../custom_components/aqara_lanlink/household.py)。按账号、网关和 DID 匹配，分别比较名称和区域。已有子条目原地更新，保留描述符键。手动操作提交前可取消，确认后逐项记录结果，支持只重试失败项。云端缺失、跨家庭迁移或型号变化只提示，不自动删除。
+
+每个网关条目保存一组家庭 ID、房间映射、本地保留选择和定时间隔。子条目保存已接受的名称和区域，供下次比较。定时同步默认关闭，可选择每 6、12 或 24 小时联网检查一次。仅自动更新已有设备中无冲突的字段，新增、冲突、缺失及写入失败会提示人工核对。
 
 在[描述符生成](../../custom_components/aqara_lanlink/device/build_descriptors.py)后应用精简、标准、完整三档及逐设备选择。新用户优先使用原生实体，先覆盖窗帘和温控。现有[窗帘](../../custom_components/aqara_lanlink/device/device_types/window_covering.py)用 `sensor` 和 `number` 表达位置，直接换为 `cover` 会改变实体域。升级保留原有 `unique_id`、`entity_id`、启用状态和自动化。建议在可选迁移前展示新旧映射，提示用户核对自动化引用，取消时不做变更。
 

@@ -2406,9 +2406,19 @@ def _camera_hub_entry(hass) -> MockConfigEntry:
     return entry
 
 
+async def _open_options_step(hass, entry, step):
+    menu = await hass.config_entries.options.async_init(entry.entry_id)
+    assert menu["type"] == FlowResultType.MENU
+    assert "household" in menu["menu_options"]
+    assert step in menu["menu_options"]
+    return await hass.config_entries.options.async_configure(
+        menu["flow_id"], {"next_step_id": step},
+    )
+
+
 class TestOptionsFlow:
     async def test_camera_hub_renders_four_field_form(self, hass) -> None:
-        """For a camera hub, async_step_init must render a form with the
+        """For a camera hub, async_step_camera must render a form with the
         four camera configuration fields."""
         entry = _camera_hub_entry(hass)
 
@@ -2424,10 +2434,10 @@ class TestOptionsFlow:
             "custom_components.aqara_lanlink.config_flow.is_camera_model",
             side_effect=lambda model: model == "lumi.camera.agl005",
         ):
-            result = await hass.config_entries.options.async_init(entry.entry_id)
+            result = await _open_options_step(hass, entry, "camera")
 
         assert result["type"] == FlowResultType.FORM
-        assert result["step_id"] == "init"
+        assert result["step_id"] == "camera"
         schema_keys = {str(k) for k in result["data_schema"].schema}
         assert "camera_ip" in schema_keys
         assert "rtsp_username" in schema_keys
@@ -2454,7 +2464,7 @@ class TestOptionsFlow:
             "custom_components.aqara_lanlink.config_flow.is_camera_model",
             side_effect=_icm,
         ):
-            result = await hass.config_entries.options.async_init(entry.entry_id)
+            result = await _open_options_step(hass, entry, "camera")
             result = await hass.config_entries.options.async_configure(
                 result["flow_id"],
                 {
@@ -2469,20 +2479,11 @@ class TestOptionsFlow:
         assert result["errors"] == {"camera_ip": "invalid_host"}
         assert entry.options.get("camera_ip") != "1.2.3.4 --foo=bar"
 
-    async def test_non_camera_hub_aborts_with_not_a_camera(self, hass) -> None:
-        """For a non-camera hub model, async_step_init must abort with
-        reason 'not_a_camera'."""
+    async def test_non_camera_hub_offers_household_sync(self, hass) -> None:
         entry = _hub_entry(hass)
-
-        with patch.object(
-            config_flow_module.registry,
-            "get_device_class",
-            return_value=None,
-        ):
-            result = await hass.config_entries.options.async_init(entry.entry_id)
-
-        assert result["type"] == FlowResultType.ABORT
-        assert result["reason"] == "not_a_camera"
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        assert result["type"] == FlowResultType.MENU
+        assert result["menu_options"] == ["household"]
 
     async def test_non_camera_hub_with_camera_subentry_shows_bridge_step(
         self, hass,
@@ -2514,7 +2515,7 @@ class TestOptionsFlow:
             side_effect=lambda model: model == "lumi.camera.agl013",
         )
         with icm:
-            result = await hass.config_entries.options.async_init(entry.entry_id)
+            result = await _open_options_step(hass, entry, "bridge")
             assert result["type"] == FlowResultType.FORM
             assert result["step_id"] == "bridge"
             assert {str(k) for k in result["data_schema"].schema} == {
@@ -2552,7 +2553,7 @@ class TestOptionsFlow:
             "custom_components.aqara_lanlink.config_flow.is_camera_model",
             side_effect=lambda model: model == "lumi.camera.agl013",
         ):
-            result = await hass.config_entries.options.async_init(entry.entry_id)
+            result = await _open_options_step(hass, entry, "bridge")
             # The frontend omits a cleared optional field.
             result = await hass.config_entries.options.async_configure(
                 result["flow_id"], {},
@@ -2572,7 +2573,7 @@ class TestOptionsFlow:
             "custom_components.aqara_lanlink.config_flow.is_camera_model",
             side_effect=lambda model: model == "lumi.camera.agl005",
         ):
-            result = await hass.config_entries.options.async_init(entry.entry_id)
+            result = await _open_options_step(hass, entry, "camera")
             assert "bridge_python" in {str(k) for k in result["data_schema"].schema}
             result = await hass.config_entries.options.async_configure(
                 result["flow_id"],
@@ -2618,7 +2619,7 @@ class TestOptionsFlow:
             "custom_components.aqara_lanlink.config_flow.is_camera_model",
             side_effect=lambda model: model == "lumi.camera.agl005",
         ):
-            result = await hass.config_entries.options.async_init(entry.entry_id)
+            result = await _open_options_step(hass, entry, "camera")
 
         assert result["type"] == FlowResultType.FORM
 

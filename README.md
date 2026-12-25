@@ -6,7 +6,7 @@ Aqara LANLink connects Home Assistant (HA) to Aqara hubs, their sub-devices
 and supported cameras. Hubs push state changes over a persistent, encrypted
 TCP connection on your LAN.
 
-**This fork is in beta. Version 0.6.0 has not been released.** It uses the
+**This fork is in beta. Version 0.7.0 has not been released.** It uses the
 same integration domain (`aqara_lanlink`) as the
 [upstream project](https://github.com/absent42/Aqara-LANLink). Install one
 copy per HA instance. Aqara does not endorse or support this integration.
@@ -17,6 +17,7 @@ Firmware updates can break compatibility with the reverse-engineered protocols.
 - **Device catalogue** with about 380 model entries. Hardware coverage varies by model and firmware.
 - **Local push** - the hub sends state changes directly to Home Assistant over an encrypted LANLink tunnel.
 - **Multiple Aqara hubs in a cluster**, and multiple hubs bound to different regions.
+- **[Household sync](docs/household-sync.md)** previews devices by household, maps rooms to HA areas and imports eligible devices in batches. Scheduled updates are optional. Hardware verification is pending.
 - **Multiple entity types** - switches, sensors, binary sensors, lights, numbers, selects, buttons, and events are derived from each device's catalogue with names, values and labels.
 - **Local device settings** - sub-device configuration settings (child lock, indicator light, button mode, power-off memory, max power, find/restart etc) are exposed as switch, select, number, text, and button entities and written fully locally over LANLink by resource ID.
 - **Cameras and doorbells** - RTSP streaming, doorbell ring events, motion/occupancy/gesture etc detection events and sensors, and two-way audio (talk-back) through the go2rtc backchannel.
@@ -35,6 +36,7 @@ cloud round trip for each change.
 **The integration still uses Aqara cloud services.**
 
 - During setup, HA signs in or uses a supplied token and requests the device list.
+- Manual household sync and optional scheduled sync read the cloud inventory.
 - On startup or reload, it requests push subscriptions and current values.
   It also fetches applicable device settings and light effects.
 - After reconnecting, it requests subscriptions again and tries to refresh
@@ -119,6 +121,15 @@ The hub entry is created and Home Assistant connects immediately.
 
 ### Step 2 - Add devices
 
+**For a batch**, open **Configure → Household sync** on the target hub. Select
+a household, map rooms to existing HA areas and confirm which devices to
+import. You can also review name and area changes for devices already in HA.
+See [Household sync](docs/household-sync.md) for eligibility, retries and
+optional scheduling.
+
+**For a single device**, including cameras and devices that need additional
+settings or a scan, use the original flow.
+
 1. On the integration card click **Add device** (or open the hub entry and click
    **Add device** from there).
 2. The integration queries the cloud and displays eligible devices in a picker.
@@ -176,6 +187,7 @@ To add or improve support for a device, see
 Find the [English documentation](docs/README.md) and [简体中文指南](README.zh-CN.md) here.
 
 - [docs/architecture.md](docs/architecture.md) - protocol and session lifecycle
+- [docs/household-sync.md](docs/household-sync.md) - bulk import, room mappings and scheduled sync
 - [docs/catalogue/index.md](docs/catalogue/index.md) - supported device list
 - [docs/services.md](docs/services.md) - available HA services
 - [docs/adding-device-support.md](docs/adding-device-support.md) - adding or

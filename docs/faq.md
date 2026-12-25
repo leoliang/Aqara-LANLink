@@ -7,7 +7,8 @@ controls also work over LANLink. HA uses the cloud to list devices and to
 request subscriptions and initial state at startup or reload. It also contacts
 the cloud after reconnects, when new devices appear in the topology, or after
 prolonged silence. Scans, dynamic light scenes, PTZ authentication and preset
-lookups need cloud access too.
+lookups need cloud access too. Manual and scheduled household sync also
+read the cloud inventory. Scheduled sync is off by default.
 
 See [architecture.md](architecture.md) for a full explanation of what runs locally versus what touches the cloud.
 
@@ -25,6 +26,19 @@ physical device before relying on a restored state. Missed button presses
 and doorbell events are not reconstructed from current values.
 
 See [troubleshooting.md](troubleshooting.md) for guidance on diagnosing connectivity and subscription failures.
+
+---
+
+## Can I add several devices and keep my HA names?
+
+Open **Configure → Household sync** on the target hub. Choose a household,
+map its rooms to HA areas if needed, then select eligible devices. To keep
+your local names, leave the corresponding name changes unchecked. Cameras
+and devices that need extra setup or a scan use **Add device**.
+
+An optional schedule applies conflict-free changes to existing devices.
+New and missing devices require manual review. See
+[Household sync](household-sync.md) for the full procedure and limitations.
 
 ---
 
@@ -79,6 +93,10 @@ details.
 
 Two-way audio (talk-back) is supported via the go2rtc backchannel. You will need the AlexxIT WebRTC card configured with a `url:` stream reference (not `entity:`). The `url:` form is required for the backchannel to function correctly.
 
-It also needs a go2rtc that loads `<config>/go2rtc.yaml` and may run the bridge script. Home Assistant's built-in go2rtc does neither, so run go2rtc separately (for example the go2rtc app) and set the bridge interpreter in the integration options.
+Run a separate go2rtc instance that loads `<config>/go2rtc.yaml` and can
+execute the bridge script. Home Assistant's built-in go2rtc lacks these
+capabilities. To set the bridge interpreter, open **Configure** on the hub
+and choose **Camera configuration** for a built-in camera or **Two-way audio**
+for a hub with a separate camera.
 
 See [services.md](services.md#which-go2rtc-to-use) for setup instructions and the required go2rtc configuration.

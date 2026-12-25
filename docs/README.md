@@ -11,6 +11,7 @@ This directory documents Aqara LANLink, an unofficial Home Assistant integration
 | Document | Description |
 |---|---|
 | [architecture.md](architecture.md) | How the integration works end to end: cloud setup vs local steady-state, the LANLink session, and the catalogue-to-entity pipeline. **START HERE.** |
+| [Household sync](household-sync.md) · [家庭同步](zh-CN/household-sync.md) | Preview devices, map rooms, import in bulk and review local conflicts. |
 | [catalogue-and-traits.md](catalogue-and-traits.md) | The data model and vocabulary: `data.json`, `TraitSpec`, wire paths, endpoints, `deviceTypes`, composers, and a full glossary. |
 | [overrides.md](overrides.md) | The per-model `overrides.py` mechanism for correcting labels, units, and entity types without regenerating the catalogue. |
 | [adding-device-support.md](adding-device-support.md) | How to add or fix support for a device and submit a PR, covering all three contribution tiers. |

@@ -64,6 +64,60 @@
     "options": {
         "step": {
             "init": {
+                "title": "Aqara LANLink settings",
+                "menu_options": {
+                    "household": "Household sync",
+                    "schedule": "Scheduled sync",
+                    "camera": "Camera configuration",
+                    "bridge": "Two-way audio"
+                }
+            },
+            "household": {
+                "title": "Select a household",
+                "description": "Cloud inventory for `{hub}`. The count includes hubs and devices that need individual setup. No changes are saved until you submit the preview. Switching households replaces this hub’s room mappings and disables scheduled sync.",
+                "data": {
+                    "home_id": "Household"
+                }
+            },
+            "rooms": {
+                "title": "Review room mappings",
+                "description": "Household `{home}`. Select the rooms you want to map or change. Leave the list empty to keep existing mappings. Unmapped rooms leave existing HA areas unchanged.",
+                "data": {
+                    "rooms": "Rooms to map"
+                }
+            },
+            "area": {
+                "title": "Choose an HA area",
+                "description": "Map `{room}` to an existing Home Assistant area. You can review changes before saving.",
+                "data": {
+                    "area_id": "Home Assistant area"
+                }
+            },
+            "preview": {
+                "title": "Review devices and changes",
+                "description": "Hub `{hub}` · Household `{home}` · {count} available to import.\n\nSubmitting saves the room mappings and applies only the changes you select. Check a conflicting name or area to replace the local setting. Leave it unchecked to keep the local value. Missing devices stay in HA.\n\n{details}",
+                "data": {
+                    "add_all": "Import all eligible devices",
+                    "add_devices": "Or select individual devices",
+                    "sync_names": "Apply these cloud names",
+                    "sync_areas": "Apply these area changes"
+                }
+            },
+            "results": {
+                "title": "Sync results",
+                "description": "Saved {saved} · Skipped {skipped} · Failed {failed}. Changes have been saved. You can retry failed items without repeating successful ones.\n\n{details}",
+                "data": {
+                    "retry": "Retry failed items only"
+                }
+            },
+            "schedule": {
+                "title": "Scheduled sync",
+                "description": "Household `{home}`. Each run contacts Aqara cloud and updates only names and mapped areas without local conflicts. New, missing and conflicting devices wait for review. No devices are added or removed automatically.",
+                "data": {
+                    "interval_hours": "Sync frequency"
+                }
+            },
+            "camera": {
                 "title": "Camera configuration",
                 "description": "IP address and RTSP credentials for this hub's built-in camera. Leave the IP blank to let the integration auto-discover it.",
                 "data": {
@@ -90,10 +144,14 @@
         },
         "error": {
             "invalid_host": "Enter a valid IP address or hostname (no spaces or special characters).",
-            "invalid_bridge_python": "Enter a single interpreter name or path, without spaces or # characters."
+            "invalid_bridge_python": "Enter a single interpreter name or path, without spaces or # characters.",
+            "inventory_failed": "Could not read the complete inventory. No changes were made. Submit to retry."
         },
         "abort": {
-            "not_a_camera": "This hub has no cameras, so there is nothing to configure."
+            "no_households": "No devices were found in this account.",
+            "hub_unavailable": "Load the hub and sign in before syncing.",
+            "reauth_required": "Sign in to Aqara again before syncing.",
+            "inventory_changed": "This hub or its sync settings changed. Open a new preview."
         }
     },
     "config_subentries": {

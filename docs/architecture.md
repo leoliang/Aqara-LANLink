@@ -8,7 +8,7 @@ This document is the deep "how it works" reference for the Aqara LANLink integra
 
 ## 1. Overview
 
-Aqara LANLink is a local-push integration. At steady-state runtime, device state is pushed from the hub to Home Assistant over a persistent, encrypted TCP connection. There is no polling: HA reacts to what the hub sends.
+Aqara LANLink is a local-push integration. At steady-state runtime, device state is pushed from the hub to Home Assistant over a persistent, encrypted TCP connection. The optional household check refreshes inventory metadata independently of these live reports.
 
 The integration uses Aqara cloud services for setup, subscription recovery
 and selected features. Live reports and ordinary writes travel directly
@@ -35,9 +35,35 @@ Adding individual devices uses a separate subentry flow (`pick_device`). The flo
 
 The picker also offers **standalone Wi-Fi devices** (cloud devicetype 8, e.g. the Aqara FP2) that are bound to the account but not yet relayed by the hub. These are matched from the cloud device list against on-LAN mDNS discovery and shown labelled "needs activation"; a manual-IP fallback (`manual_activate`) lets the user type a device's LAN IP when mDNS misses it. When such a device is added it is *activated* (see section 3) so the hub begins relaying it over the existing LANLink tunnel, and its activation endpoint (host/port) is persisted on the subentry for later re-arming.
 
+### Household sync
+
+[Household sync](household-sync.md) starts in the options flow. The cloud
+client pages through the account inventory, deduplicates by device ID and
+uses detail records to fill gaps in home and room metadata. A failed page
+or inconsistent count stops the review before any registry writes.
+
+`household.py` compares an inventory with the selected entry and HA device
+registry. A name and an area are two independent decisions. A local change,
+an explicit decision to keep a field, or a missing baseline protects that field
+on the next scheduled run. Devices that move to another home or hub need
+manual review. Missing devices are never removed.
+
+`household_device.py` adds or updates native HA subentries in place and
+checks local values again before applying each selection. Only failed items
+are eligible for retry. Changes are grouped into one entry reload per batch.
+The timer in `household_schedule.py` is disabled by default. HA cancels it
+and any outstanding inventory task on unload.
+
 ### What is cached on disk
 
-When a subentry is created it stores `did`, `model`, and `_cloud_metadata` (the raw cloud device record). It does not store trait metadata. The entity set is reconstructed at every startup by running `build_descriptors` against the shipped `data.json` catalogue (plus `overrides.py` and the per-install overlay); no cloud call is needed for that step. The cloud is consulted on every startup to re-arm the push subscription, seed current trait values, and fetch light effects (see section 3).
+Each subentry stores `did`, `model` and `_cloud_metadata`. The single-device
+flow stores the raw device record. Bulk import copies only selected identity,
+routing and location fields. A per-device `_household_sync` record stores
+accepted values. The hub's `household_sync` option stores the selected home,
+room mappings, local preferences and schedule. Neither flow caches trait
+metadata on the subentry.
+
+The entity set is reconstructed at every startup by running `build_descriptors` against the shipped `data.json` catalogue (plus `overrides.py` and the per-install overlay); no cloud call is needed for that step. The cloud is consulted on every startup to re-arm the push subscription, seed current trait values, and fetch light effects (see section 3).
 
 ### Credential storage
 
@@ -221,6 +247,8 @@ after login. Camera options and `go2rtc.yaml` can contain RTSP credentials.
   composite settings.
 - **Subscription recovery.** A reconnect, topology growth or prolonged silence
   can trigger another cloud subscription and trait read.
+- **Household sync.** A manual review and each enabled timer run read the
+  device list and any missing location details. Changes are local to HA.
 - **Feature calls.** Dynamic light scenes, PTZ authentication, preset lookups
   and `scan_device` use the cloud. A scan can also request resource IDs.
 - **Local operations.** The hub pushes live reports over the LAN. Ordinary

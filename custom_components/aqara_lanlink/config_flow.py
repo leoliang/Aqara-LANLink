@@ -23,12 +23,13 @@ waiting for a successful LANLink checkin (10s budget). On success the
 flow advances to the confirm step with the credentials stashed on
 ``self`` for the confirm step to consume.
 
-After the hub entry is created, devices are added through the
+After the hub entry is created, add devices in bulk from the options
+flow or configure individual devices through the
 ``AqaraDeviceSubentryFlow`` (one subentry per device). The subentry
 flow's ``async_step_pick_device`` queries the cloud for the user's
 device list, filters to devices belonging to this hub, classifies each
 as supported-via-override, supported-via-auto-derive, or unsupported,
-renders a multi-select form for the supported set, and lists the
+renders a single-select form for the supported set, and lists the
 unsupported set in the description text.
 
 Known limitation: the LANLink protocol rejects bad tokens at the
@@ -51,7 +52,7 @@ from typing import Any
 
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.selector import (
     SelectOptionDict,
@@ -89,6 +90,8 @@ from .device.camera.const import CONF_BRIDGE_PYTHON
 from .device.camera.go2rtc import is_valid_interpreter
 from .device.catalog import get_display_metadata, is_camera_model
 from .host_validation import is_safe_host
+from .household import PROFILE, UNKNOWN_HOME
+from .household_flow import HouseholdOptionsFlow
 from .hub.activation import ACTIVATION_PORT, activate_relay
 from .hub.cloud_client import (
     AqaraAuthError,
@@ -588,7 +591,7 @@ class AqaraLanLinkConfigFlow(ConfigFlow, domain=DOMAIN):
     def async_get_options_flow(
         config_entry: ConfigEntry,
     ) -> "AqaraLanLinkOptionsFlow":
-        """Return the options flow for editing the entry-hub camera settings."""
+        """Return the household and camera settings menu."""
         return AqaraLanLinkOptionsFlow()
 
     # =========================================================================
@@ -924,27 +927,29 @@ def _bridge_python_field(current: str) -> dict[Any, Any]:
     }
 
 
-class AqaraLanLinkOptionsFlow(OptionsFlow):
-    """Options flow: camera settings for the entry hub.
-
-    A camera hub gets its own camera IP and RTSP credentials plus the
-    two-way audio bridge interpreter. A non-camera hub with camera
-    subentries gets only the bridge interpreter. A hub with no cameras
-    aborts - there is nothing to configure.
-    """
+class AqaraLanLinkOptionsFlow(HouseholdOptionsFlow):
+    """Household review plus any camera settings supported by this hub."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None,
     ) -> ConfigFlowResult:
         entry = self.config_entry
+        steps = ["household"]
+        home_id = entry.options.get(PROFILE, {}).get("home_id")
+        if home_id and home_id != UNKNOWN_HOME:
+            steps.append("schedule")
+        await registry.async_ensure_discovered(self.hass)
+        if is_camera_model(entry.data.get(CONF_HUB_MODEL, "")):
+            steps.append("camera")
+        elif any(is_camera_model(sub.data.get("model", "")) for sub in entry.subentries.values()):
+            steps.append("bridge")
+        return self.async_show_menu(step_id="init", menu_options=steps)
+
+    async def async_step_camera(
+        self, user_input: dict[str, Any] | None = None,
+    ) -> ConfigFlowResult:
+        entry = self.config_entry
         hub_model = entry.data.get(CONF_HUB_MODEL, "")
-        if not is_camera_model(hub_model):
-            if any(
-                is_camera_model(sub.data.get("model", ""))
-                for sub in entry.subentries.values()
-            ):
-                return await self.async_step_bridge()
-            return self.async_abort(reason="not_a_camera")
         device_class = registry.get_device_class(hub_model)
 
         if user_input is not None:
@@ -961,11 +966,12 @@ class AqaraLanLinkOptionsFlow(OptionsFlow):
             if errors:
                 # Re-show with the user's values preserved.
                 return self.async_show_form(
-                    step_id="init",
+                    step_id="camera",
                     data_schema=self._camera_options_schema(user_input),
                     errors=errors,
                 )
-            return self.async_create_entry(title="", data=options)
+            kept = {k: v for k, v in entry.options.items() if k != CONF_BRIDGE_PYTHON}
+            return self.async_create_entry(title="", data={**kept, **options})
 
         # Defaults: existing options override a best-effort live RTSP read.
         # async_prefill_extras is reused here; it reads the hub's own RTSP
@@ -998,7 +1004,7 @@ class AqaraLanLinkOptionsFlow(OptionsFlow):
             CONF_BRIDGE_PYTHON: entry.options.get(CONF_BRIDGE_PYTHON, ""),
         }
         return self.async_show_form(
-            step_id="init", data_schema=self._camera_options_schema(defaults),
+            step_id="camera", data_schema=self._camera_options_schema(defaults),
         )
 
     async def async_step_bridge(
