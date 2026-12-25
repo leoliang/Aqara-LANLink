@@ -573,8 +573,8 @@ class HubCoordinator:
         The new seq-keyed-futures dispatch requires ``listen()`` to be
         running before ``checkin()`` can resolve, so we spawn the listen
         task immediately after a successful ``tunnel.connect``. Any async
-        report that races in during checkin is routed through listen to
-        ``_dispatch_report`` (already wired by the time listen starts).
+        reports arriving during checkin are held until the session is
+        accepted, so HA sees a connected hub when they are delivered.
         """
         tunnel = EncryptedTunnel(device_id=self._device_id)
         self._tunnel = tunnel
@@ -590,7 +590,12 @@ class HubCoordinator:
             model=self._model,
             token=self._token,
         )
-        client.on_report = self._dispatch_report
+        # Before checkin completes entities are unavailable. Buffer only
+        # this tunnel's early reports and discard them if checkin fails.
+        early_reports: deque[LANReport] = deque(
+            maxlen=_REPORT_BUFFER_MAX_DIDS * _REPORT_BUFFER_MAXLEN,
+        )
+        client.on_report = early_reports.append
         client.on_async = self._dispatch_async
         self._client = client
         # A previous session's report does not prove this session forwards.
@@ -607,6 +612,7 @@ class HubCoordinator:
             if not accepted:
                 raise ConnectionError("hub rejected checkin (bad user/token)")
 
+            self._pending_reports.clear()
             self._connected_event.set()
             _LOGGER.info(
                 "LANLink session up (hub=%s did=%s)",
@@ -617,6 +623,9 @@ class HubCoordinator:
                     self.on_session_up()
                 except Exception:  # noqa: BLE001
                     _LOGGER.exception("on_session_up callback raised")
+            client.on_report = self._dispatch_report
+            while early_reports:
+                self._dispatch_report(early_reports.popleft())
             # listen_task owns tunnel.receive for the session lifetime;
             # awaiting it blocks until the tunnel closes or errors.
             await listen_task

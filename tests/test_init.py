@@ -1740,3 +1740,182 @@ def test_candidate_paths_issue_scopes_label_lookup_to_entry(monkeypatch):
         ("aqara_lanlink", "lumi1.VIB_A"), "abc123",
     )
     assert "**Hallway**" in captured["translation_placeholders"]["details"]
+
+
+async def _setup_reconnect_test(hass, *, with_light=True, reconnect_in_setup=False):
+    """Run the real setup, stopping at platform forwarding and network I/O."""
+    from custom_components.aqara_lanlink.device.descriptors import LightDescriptor
+    from custom_components.aqara_lanlink.light import AqaraLight
+
+    entry = _hub_entry(hass)
+    if with_light:
+        sub = _make_subentry(subentry_id="t2", did="lamp", model="lumi.light.agl003")
+        _attach_subentries(entry, {"t2": sub})
+    coordinator = _make_coordinator_mock()
+    coordinator.lanlink_topology_dids = frozenset()
+    cloud = MagicMock()
+    cloud.query_resources_by_rid = AsyncMock(return_value={})
+    initial = {"2.132.32920": "0", "3.141.32952": "20"}
+
+    async def initial_read(token, did, paths):
+        if reconnect_in_setup and did == "lamp" and initial["2.132.32920"] == "0":
+            coordinator.on_session_up()
+            initial["2.132.32920"] = "1"
+            return [{"path": "2.132.32920", "value": "0"}]
+        return [{"path": path, "value": initial[path]} for path in paths if path in initial]
+
+    cloud.query_device_traits = AsyncMock(side_effect=initial_read)
+    with (
+        patch("custom_components.aqara_lanlink.HubCoordinator", return_value=coordinator),
+        patch("custom_components.aqara_lanlink.AqaraCloudClient", return_value=cloud),
+        patch("custom_components.aqara_lanlink.enrich_light_effects", new=AsyncMock()),
+        patch.object(hass.config_entries, "async_forward_entry_setups", new=AsyncMock()),
+    ):
+        await async_setup_entry(hass, entry)
+    if not reconnect_in_setup:
+        cloud.query_device_traits.side_effect = None
+    light = None
+    if with_light:
+        device = entry.runtime_data.devices["t2"]
+        desc = next(d for d in device.descriptors if isinstance(d, LightDescriptor))
+        light = AqaraLight(coordinator, device, sub, desc)
+        device.register_entity(desc, light)
+        if not reconnect_in_setup:
+            assert light.is_on is False
+    return entry, coordinator, cloud, light
+
+
+async def test_reconnect_updates_bound_light_without_a_second_report(hass, patch_clientsession):
+    _, hub, cloud, light = await _setup_reconnect_test(hass)
+    cloud.query_device_traits.return_value = [
+        {"path": "2.132.32920", "value": "1"},
+        {"path": "2.133.32923", "value": "50"},
+    ]
+    hub.on_session_up()
+    await hass.async_block_till_done()
+    assert light.is_on is True
+    assert light.brightness == 128
+
+
+async def test_hub_without_children_refreshes_own_temperature(hass, patch_clientsession):
+    from custom_components.aqara_lanlink.sensor import AqaraSensor
+
+    entry, hub, cloud, _ = await _setup_reconnect_test(hass, with_light=False)
+    device = entry.runtime_data.self_device
+    desc = next(d for d in device.descriptors if d.key == "auto_3_141_32952")
+    sensor = AqaraSensor(hub, device, device.subentry, desc)
+    device.register_entity(desc, sensor)
+    assert sensor.native_value == 20
+    cloud.query_device_traits.return_value = [{"path": "3.141.32952", "value": 22.5}]
+    hub.on_session_up()
+    await hass.async_block_till_done()
+    assert sensor.native_value == 22.5
+
+
+async def test_live_report_wins_only_for_its_own_path(hass, patch_clientsession):
+    entry, hub, cloud, light = await _setup_reconnect_test(hass)
+
+    async def read(token, did, paths):
+        if did != "lamp":
+            return []
+        light.device.handle_report(SimpleNamespace(values={"2.132.32920.1": "1"}))
+        return [{"path": "2.132.32920", "value": "0"},
+                {"path": "2.133.32923", "value": "50"}]
+
+    cloud.query_device_traits.side_effect = read
+    hub.on_session_up()
+    await hass.async_block_till_done()
+    assert light.is_on is True
+    assert light.brightness == 128
+
+
+async def test_second_reconnect_supersedes_pending_read(hass, patch_clientsession):
+    entry, hub, cloud, light = await _setup_reconnect_test(hass)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def read(token, did, paths):
+        if did != "lamp":
+            return []
+        if not entered.is_set():
+            entered.set()
+            await release.wait()
+            return [{"path": "2.133.32923", "value": "100"}]
+        return [{"path": "2.132.32920", "value": "1"}]
+
+    cloud.query_device_traits.side_effect = read
+    hub.on_session_up()
+    await asyncio.wait_for(entered.wait(), 2)
+    hub.on_session_up()
+    release.set()
+    await hass.async_block_till_done()
+    assert light.is_on is True
+    assert light.brightness is None
+
+
+async def test_unload_stops_pending_recovery(hass, patch_clientsession):
+    entry, hub, cloud, light = await _setup_reconnect_test(hass)
+    entered, release, stopped = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def read(token, did, paths):
+        entered.set()
+        try:
+            await release.wait()
+        finally:
+            stopped.set()
+        return [{"path": "2.132.32920", "value": "1"}]
+
+    cloud.query_device_traits.side_effect = read
+    hub.on_session_up()
+    await asyncio.wait_for(entered.wait(), 2)
+    try:
+        with patch.object(hass.config_entries, "async_unload_platforms", new=AsyncMock(return_value=True)):
+            await async_unload_entry(hass, entry)
+        assert stopped.is_set()
+    finally:
+        release.set()
+        await hass.async_block_till_done()
+    assert light.is_on is False
+
+
+async def test_reconnect_during_setup_refreshes_after_targets_are_ready(hass, patch_clientsession):
+    _, _, _, light = await _setup_reconnect_test(hass, reconnect_in_setup=True)
+    await hass.async_block_till_done()
+    assert light.is_on is True
+
+
+async def test_first_report_after_checkin_precedes_cloud_callback(hass, patch_clientsession):
+    _, hub, cloud, light = await _setup_reconnect_test(hass)
+    cloud.query_device_traits.return_value = [{"path": "2.132.32920", "value": "0"}]
+    hub.on_session_up()
+    light.device.handle_report(SimpleNamespace(values={"2.132.32920": "1"}))
+    await hass.async_block_till_done()
+    assert light.is_on is True
+
+
+@pytest.mark.parametrize("trigger", ["session", "topology"])
+async def test_recovery_restarts_once_and_protects_immediate_push(
+    hass, patch_clientsession, trigger,
+):
+    """A new checkin or mesh becoming ready while a read is pending."""
+    _, hub, cloud, light = await _setup_reconnect_test(hass)
+    reads = 0
+
+    async def read(token, did, paths):
+        nonlocal reads
+        if did != "lamp" or "2.132.32920" not in paths:
+            return []
+        reads += 1
+        if reads == 1:
+            if trigger == "session":
+                hub.on_session_up()
+            else:
+                hub.on_topology_changed(frozenset({"lamp"}))
+                hub.on_topology_changed(frozenset({"lamp", "other"}))
+            light.device.handle_report(SimpleNamespace(values={"2.132.32920": "1"}))
+        return [{"path": "2.132.32920", "value": "0"}]
+
+    cloud.query_device_traits.side_effect = read
+    hub.on_session_up()
+    await hass.async_block_till_done()
+    assert reads == 2
+    assert light.is_on is True

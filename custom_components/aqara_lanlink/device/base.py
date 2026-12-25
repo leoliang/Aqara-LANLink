@@ -16,12 +16,14 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
+from time import monotonic_ns
 from typing import Any, ClassVar
 
 from . import catalog
 from .descriptors import (
     AnyDescriptor,
     BinarySensorDescriptor,
+    ButtonDescriptor,
     EventDescriptor,
     LightDescriptor,
     NumberDescriptor,
@@ -196,14 +198,16 @@ def _should_replay_seed(descriptor: Any) -> bool:
     cycle; replaying that into `apply_value` would treat it as
     "happening now" and refire automations on every reload.
 
-    The two markers for "do not replay":
-      - Any EventDescriptor by construction (events are notifications).
+    Do not replay:
+      - Events, buttons or report-only traits (e.g. manual curtain pulls).
       - BinarySensorDescriptor with `auto_clear_seconds` set OR
         `on_any_value=True` -- both signal the trait is momentary.
     Other binary sensors (door contact, leak, presence) remain stateful
     and seed normally.
     """
-    if isinstance(descriptor, EventDescriptor):
+    if getattr(getattr(descriptor, "trait", None), "readable", True) is False:
+        return False
+    if isinstance(descriptor, (EventDescriptor, ButtonDescriptor)):
         return False
     if isinstance(descriptor, BinarySensorDescriptor):
         if getattr(descriptor, "auto_clear_seconds", None):
@@ -310,6 +314,10 @@ class Device:
         # Wire paths whose seed has been delivered, to keep
         # seed_initial_value idempotent.
         self._delivered_initial_values: set[str] = set()
+        # Only indexed, stateful paths are tracked. A LAN push received while
+        # a read is outstanding takes priority over the returned snapshot.
+        self._last_push: dict[tuple[AnyDescriptor, str], int] = {}
+        self._before_binding: dict[tuple[AnyDescriptor, str], Any] = {}
 
         self._by_trait_id: dict[str, list[AnyDescriptor]] = {}
         self._by_attr_name: dict[str, list[AnyDescriptor]] = {}
@@ -422,6 +430,13 @@ class Device:
         self._entities_by_descriptor[descriptor] = entity
         replay_allowed = _should_replay_seed(descriptor)
         for wire_path, component in _descriptor_wire_paths(descriptor):
+            pending = (descriptor, wire_path)
+            if pending in self._before_binding:
+                value = self._before_binding.pop(pending)
+                self._pending_initial_values.pop(wire_path, None)
+                self._delivered_initial_values.add(wire_path)
+                self._apply(descriptor, value, trait_id=component or wire_path)
+                continue
             if wire_path in self._delivered_initial_values:
                 continue
             seeds = self._pending_initial_values.pop(wire_path, None)
@@ -473,6 +488,40 @@ class Device:
     # Report dispatch.
     # ------------------------------------------------------------------
 
+    def _matching_descriptors(self, key: str) -> Iterator[AnyDescriptor]:
+        """A light component can match both indexes, but must update once."""
+        seen: set[int] = set()
+        for index in (self._by_trait_id, self._by_attr_name):
+            for desc in index.get(key, ()):
+                if id(desc) not in seen:
+                    seen.add(id(desc))
+                    yield desc
+
+    @staticmethod
+    def _state_path(desc: AnyDescriptor, key: str) -> str:
+        """The read path and its optional write alias represent one value."""
+        if getattr(desc, "attr_write", None) and desc.attr_write.name == key:
+            return desc.attr.name
+        return key
+
+    def _apply_state(self, desc: AnyDescriptor, key: str, value: Any) -> None:
+        if desc in self._entities_by_descriptor:
+            self._apply(desc, value, trait_id=key)
+        else:
+            # A handler may already be receiving reports before HA forwards
+            # platforms. Keep just the newest value per component.
+            self._before_binding[desc, key] = value
+
+    def apply_snapshot(self, path: str, value: Any, *, started_at: int) -> None:
+        """Refresh existing state after reconnect without replaying events."""
+        key = _canonicalize_report_key(path)
+        for desc in self._matching_descriptors(key):
+            state_path = self._state_path(desc, key)
+            if self._last_push.get((desc, state_path), -1) >= started_at:
+                continue
+            if _should_replay_seed(desc):
+                self._apply_state(desc, state_path, value)
+
     def handle_report(self, report: Any) -> None:
         """Dispatch one LANLink report to matching entities.
 
@@ -506,17 +555,13 @@ class Device:
                 and key not in self._known_wire_paths
             ):
                 observed_cache.record(self.did, self.MODEL, key)
-            seen: set[int] = set()
-            for desc in self._by_trait_id.get(key, []):
-                if id(desc) in seen:
-                    continue
-                seen.add(id(desc))
-                self._apply(desc, value, trait_id=key)
-            for desc in self._by_attr_name.get(key, []):
-                if id(desc) in seen:
-                    continue
-                seen.add(id(desc))
-                self._apply(desc, value, trait_id=key)
+            for desc in self._matching_descriptors(key):
+                if _should_replay_seed(desc):
+                    state_path = self._state_path(desc, key)
+                    self._last_push[desc, state_path] = monotonic_ns()
+                    self._apply_state(desc, state_path, value)
+                elif not isinstance(desc, ButtonDescriptor):
+                    self._apply(desc, value, trait_id=key)
 
     def _apply(
         self,

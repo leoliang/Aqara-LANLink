@@ -953,3 +953,56 @@ def test_seed_initial_value_delivers_to_attr_backed_entity_on_register():
     device.register_entity(sw, entity)
     # The seeded value must be delivered to the entity.
     assert entity.applied == ["1"]
+
+
+def test_report_before_registration_takes_priority_over_initial_read():
+    switch = _switch()
+    device = Device(coordinator=MagicMock(), subentry=_subentry(), derived=[switch])
+    device.handle_report(FakeReport(values={"test_power": "1"}))
+    device.seed_initial_value("test_power", "0")
+    entity = FakeEntity()
+    device.register_entity(switch, entity)
+    assert entity.applied == ["1"]
+
+
+def test_refresh_updates_stateful_entities_without_replaying_events():
+    switch = _switch()
+    ring = _event_with_trait()
+    motion = BinarySensorDescriptor(key="motion", trait=TEST_TRAIT_MOTION, auto_clear_seconds=2)
+    device = Device(coordinator=MagicMock(), subentry=_subentry(), derived=[switch, ring, motion])
+    power, bell, pir = FakeEntity(), FakeEntity(), FakeEntity()
+    for desc, entity in ((switch, power), (ring, bell), (motion, pir)):
+        device.register_entity(desc, entity)
+    for key in ("test_power", TEST_TRAIT_RING.id, TEST_TRAIT_MOTION.id):
+        device.apply_snapshot(key, "1", started_at=0)
+    assert power.applied == ["1"]
+    assert bell.applied == pir.applied == []
+    for _ in range(2):
+        device.handle_report(FakeReport(values={TEST_TRAIT_RING.id: "1"}))
+    assert bell.applied == ["1", "1"]
+
+
+def test_write_alias_updates_the_same_pending_state_as_read_path():
+    switch = _switch_with_write_alias()
+    device = Device(coordinator=MagicMock(), subentry=_subentry(), derived=[switch])
+    device.handle_report(FakeReport(values={"test_brightness_write": "1"}))
+    device.apply_snapshot("test_brightness", "0", started_at=0)
+    entity = FakeEntity()
+    device.register_entity(switch, entity)
+    assert entity.applied == ["1"]
+
+
+def test_report_only_trait_never_replays_a_cloud_value():
+    from custom_components.aqara_lanlink.device.descriptors import SensorDescriptor
+
+    path = "2.137.20145"
+    trait = TraitSpec(id=path, name="ManualPullEvent", readable=False)
+    desc = SensorDescriptor(key="pull", trait=trait)
+    device = Device(coordinator=MagicMock(), subentry=_subentry(), derived=[desc])
+    entity = FakeEntity()
+    device.seed_initial_value(path, "1")
+    device.register_entity(desc, entity)
+    device.apply_snapshot(path, "1", started_at=0)
+    assert not entity.applied
+    device.handle_report(FakeReport(values={path: "1"}))
+    assert entity.applied == ["1"]

@@ -15,8 +15,8 @@ import uuid
 # `time.py` (the HA time platform), and once that submodule is imported it
 # binds as `aqara_lanlink.time`, shadowing a module-level `import time` in this
 # __init__ (they share the package namespace). Importing the function avoids it.
-from time import monotonic
-from collections.abc import Mapping
+from time import monotonic, monotonic_ns
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -110,7 +110,10 @@ class AqaraLanLinkRuntimeData:
         default_factory=list,
     )
     # Coalesce concurrent session-up, topology-growth and silence re-arm passes.
-    rearm_in_flight: bool = False
+    rearm_task: asyncio.Task | None = None
+    rearm_requested_at: int | None = None
+    stopping: bool = False
+
     # Monotonic time of the last subscription arm (setup or any re-arm). The
     # silence re-arm waits ``silence_rearm_interval`` after it.
     last_rearm_at: float = 0.0
@@ -139,6 +142,10 @@ class AqaraLanLinkRuntimeData:
     composite_controllers: dict[tuple[str, str], CompositeController] = field(
         default_factory=dict,
     )
+
+    @property
+    def rearm_in_flight(self) -> bool:
+        return self.rearm_task is not None
 
 
 # Type alias used by platform modules: `entry.runtime_data` is typed as
@@ -340,26 +347,43 @@ async def _rearm_subscriptions(
     token = data.cloud_token
     if cloud is None or not token or not data.subscription_targets:
         return
-    # Coalesce overlapping triggers: a re-arm re-subscribes the same fixed
-    # target set, so a second concurrent pass would only duplicate cloud calls.
-    if data.rearm_in_flight:
+    if data.stopping or data.rearm_in_flight:
         return
-    data.rearm_in_flight = True
-    data.last_rearm_at = monotonic()
+    data.rearm_task = asyncio.current_task()
     try:
-        cloud_auth_failed = False
-        for device, merged_traits, did, model in data.subscription_targets:
-            cloud_auth_failed = await _run_cloud_call_with_reauth(
-                _subscribe_and_seed_traits(
-                    cloud=cloud, token=token, device=device,
-                    merged_traits=merged_traits, did=did, model=model,
-                ),
-                hass=hass, entry=entry,
-                cloud_auth_failed=cloud_auth_failed,
-                op_label=f"re-arm subscribe+seed for did={did}",
+        def current() -> bool:
+            return (
+                not data.stopping
+                and data.rearm_requested_at is None
+                and data.hub.connected
             )
+
+        # An incoming checkin or topology growth invalidates the outstanding
+        # read. Coalesce all such requests into one new pass. Keep its original
+        # timestamp so LAN reports received while waiting still take priority.
+        while not data.stopping:
+            started_at = data.rearm_requested_at or monotonic_ns()
+            data.rearm_requested_at = None
+            data.last_rearm_at = monotonic()
+
+            for device, merged_traits, did, model in data.subscription_targets:
+                if not current():
+                    break
+                auth_failed = await _run_cloud_call_with_reauth(
+                    _subscribe_and_seed_traits(
+                        cloud=cloud, token=token, device=device,
+                        merged_traits=merged_traits, did=did, model=model,
+                        is_current=current, refresh_since=started_at,
+                    ),
+                    hass=hass, entry=entry, cloud_auth_failed=False,
+                    op_label=f"re-arm subscribe+seed for did={did}",
+                )
+                if auth_failed:
+                    return
+            if data.rearm_requested_at is None:
+                break
     finally:
-        data.rearm_in_flight = False
+        data.rearm_task = None
 
 
 async def _silence_rearm_tick(
@@ -604,6 +628,27 @@ async def async_setup_entry(
             "Hub did not respond within 30s",
         ) from exc
 
+    # A new checkin can arrive while the first cloud reads are still in
+    # progress. Defer recovery until all targets (including the hub) exist.
+    ready = False
+    setup_rearm_at: int | None = None
+    initial_topology = coordinator.lanlink_topology_dids
+
+    def _request_rearm(*, new_session: bool = False) -> None:
+        nonlocal setup_rearm_at
+        if not ready:
+            if new_session or setup_rearm_at is None:
+                setup_rearm_at = monotonic_ns()
+            return
+        data = entry.runtime_data
+        if new_session or data.rearm_requested_at is None:
+            data.rearm_requested_at = setup_rearm_at or monotonic_ns()
+        setup_rearm_at = None
+        if not data.rearm_in_flight and not data.stopping:
+            hass.async_create_task(_rearm_subscriptions(hass, entry))
+
+    coordinator.on_session_up = lambda: _request_rearm(new_session=True)
+
     # Wrap remaining setup so partial failures don't leak the coordinator's
     # background reader/writer task. HA retries async_setup_entry on
     # ConfigEntryNotReady; without this, every retry would spawn another
@@ -713,6 +758,9 @@ async def async_setup_entry(
         except TypeError:
             prev_topology = frozenset()
 
+        if _topology_grew(initial_topology, prev_topology):
+            _request_rearm()
+
         # Re-arm relay activation for configured standalone Wi-Fi devices (the
         # FP2). A hub reboot or device power-cycle drops the device from the
         # LANLink topology; RearmManager re-activates it (TLS handshake to its
@@ -747,7 +795,7 @@ async def async_setup_entry(
                     "LANLink topology grew (%d DIDs); re-arming push subscription",
                     len(dids),
                 )
-                hass.async_create_task(_rearm_subscriptions(hass, entry))
+                _request_rearm()
             # Re-activate any configured standalone device absent from the new
             # topology; cancel a pending re-arm for one that just came back.
             rearm.note_topology(dids)
@@ -764,15 +812,6 @@ async def async_setup_entry(
         # holds the current set (a TypeError-guarded frozenset).
         rearm.note_topology(prev_topology)
 
-        # Re-arm the push subscription on every tunnel session-up. The hub-side
-        # subscription is per-connection, so a reconnect (even one that returns
-        # the same topology, which _on_topology_changed would not treat as
-        # growth) leaves pushes disarmed until we re-subscribe.
-        def _on_session_up() -> None:
-            hass.async_create_task(_rearm_subscriptions(hass, entry))
-
-        coordinator.on_session_up = _on_session_up
-
         # Silence re-arm, driven off the ~10s keepalive cycle. The initial
         # subscribe above counts as the first arm, so the backoff clock starts
         # now rather than re-arming on the first keepalive.
@@ -780,8 +819,6 @@ async def async_setup_entry(
 
         def _on_keepalive() -> None:
             hass.async_create_task(_silence_rearm_tick(hass, entry))
-
-        coordinator.on_keepalive = _on_keepalive
 
         # Reports are event-driven; silence is not proof of failed forwarding.
         # Retire a previous silence-only Repair instead of telling users to
@@ -806,13 +843,14 @@ async def async_setup_entry(
             )
             # Same steps 3a-3e as the per-subentry devices, via _build_device.
             self_device: Device | None
-            self_device, _self_merged_traits, cloud_auth_failed = await _build_device(
+            self_device, self_traits, cloud_auth_failed = await _build_device(
                 hass, entry,
                 coordinator=coordinator, cloud=cloud, token=token,
                 overlay=overlay, did=hub_did, model=hub_model, subentry=self_ctx,
                 cloud_auth_failed=cloud_auth_failed,
             )
             entry.runtime_data.self_device = self_device
+            subscription_targets.append((self_device, self_traits, hub_did, hub_model))
         except Exception:  # noqa: BLE001 -- never block setup on self-device failure
             _LOGGER.warning(
                 "Self-device build failed for hub did=%s model=%s; "
@@ -918,6 +956,10 @@ async def async_setup_entry(
         entry.async_on_unload(
             entry.add_update_listener(_options_update_listener)
         )
+        ready = True
+        coordinator.on_keepalive = _on_keepalive
+        if setup_rearm_at is not None:
+            _request_rearm()
     except Exception:
         # Any failure after wait_connected leaks the coordinator's background
         # task unless we tear it down explicitly. Stop, then re-raise so HA
@@ -942,6 +984,8 @@ async def _subscribe_and_seed_traits(
     merged_traits: Mapping[str, Any],
     did: str,
     model: str,
+    is_current: Callable[[], bool] | None = None,
+    refresh_since: int | None = None,
 ) -> None:
     """Cloud-subscribe to a device's traits and seed initial values.
 
@@ -951,7 +995,9 @@ async def _subscribe_and_seed_traits(
     first registration. Subscription is per-tunnel-connection on the
     hub side, so this must re-run on every setup / reload.
 
-    Never raises -- per-path errors are logged and skipped.
+    On recovery, update already registered entities directly while the
+    session is current. Authentication failures propagate for re-auth.
+    Other batch errors are logged and skipped.
     Catalogue traits with no wire_path are excluded.
     Empty trait list is a no-op.
     """
@@ -965,10 +1011,14 @@ async def _subscribe_and_seed_traits(
     seeded = 0
     failed_batches = 0
     for i in range(0, len(paths), _TRAIT_READ_BATCH_SIZE):
+        if is_current is not None and not is_current():
+            return
         batch = paths[i:i + _TRAIT_READ_BATCH_SIZE]
         try:
             traits = await cloud.query_device_traits(token, did, batch)
         except AqaraCloudAuthError:
+            if is_current is not None and not is_current():
+                return
             # Token expired/invalid -- propagate so the caller can trigger
             # HA's re-auth flow once per setup pass. Without this, every
             # batch would log a generic WARNING and the user would never
@@ -983,6 +1033,8 @@ async def _subscribe_and_seed_traits(
                 did, model, batch, exc,
             )
             continue
+        if is_current is not None and not is_current():
+            return
         for entry in traits:
             path = entry.get("path") if isinstance(entry, Mapping) else None
             if not path:
@@ -994,7 +1046,12 @@ async def _subscribe_and_seed_traits(
             # makes HA reject the entity with a "non-numeric value" error.
             if value is None or value == "":
                 continue
-            device.seed_initial_value(path, str(value))
+            if refresh_since is None:
+                device.seed_initial_value(path, str(value))
+            elif path in batch:
+                device.apply_snapshot(path, str(value), started_at=refresh_since)
+            else:
+                continue
             seeded += 1
     _LOGGER.info(
         "subscribe+seed: did=%s model=%s paths=%d seeded=%d failed_batches=%d",
@@ -1200,6 +1257,14 @@ async def async_unload_entry(
     data: AqaraLanLinkRuntimeData = entry.runtime_data
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
+        data.stopping = True
+        data.hub.on_session_up = None
+        data.hub.on_topology_changed = None
+        data.hub.on_keepalive = None
+        if data.rearm_task is not None:
+            task = data.rearm_task
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
         # Tear down PTZ controllers (close any warm P2P session / cancel idle
         # timers). Best-effort: a per-controller shutdown failure must not block
         # the rest of unload.
