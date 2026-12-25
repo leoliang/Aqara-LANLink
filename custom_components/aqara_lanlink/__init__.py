@@ -60,6 +60,7 @@ from .device.composites import CODECS
 from .device.composites.controller import CompositeController
 from .device.observed_path_cache import ObservedPathCache
 from .device.overlay import Overlay, OverlayStore
+from .household_schedule import dismiss_household_notice, setup_household_schedule
 from .hub.cloud_client import (
     AqaraCloudAuthError,
     AqaraCloudClient,
@@ -960,6 +961,7 @@ async def async_setup_entry(
         coordinator.on_keepalive = _on_keepalive
         if setup_rearm_at is not None:
             _request_rearm()
+        setup_household_schedule(hass, entry)
     except Exception:
         # Any failure after wait_connected leaks the coordinator's background
         # task unless we tear it down explicitly. Stop, then re-raise so HA
@@ -1319,7 +1321,8 @@ async def async_unload_entry(
 async def async_remove_entry(
     hass: HomeAssistant, entry: AqaraLanLinkConfigEntry,
 ) -> None:
-    """Remove the go2rtc streams this entry owns; deletion only, not reload."""
+    """Remove household notices and owned go2rtc streams on entry deletion."""
+    dismiss_household_notice(hass, entry.entry_id)
     await go2rtc_ownership.async_remove_all_streams(hass, entry)
 
 
