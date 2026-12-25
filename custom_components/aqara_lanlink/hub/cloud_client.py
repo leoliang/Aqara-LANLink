@@ -8,6 +8,8 @@ Hits the same cloud endpoints the mobile app itself uses. Provides:
 - :meth:`AqaraCloudClient.query_device_list` - full device inventory
   across all homes (`/app/v1.0/lumi/app/position/device/query`). GET;
   sign source is the alphabetically-sorted query string.
+- :meth:`AqaraCloudClient.query_household_inventory` - enrich that list
+  with home and room identifiers and available display names.
 - :meth:`AqaraCloudClient.query_device_traits` - per-device per-trait
   introspection with current values + metadata
   (`/app/v1.0/lumi/app/qlink/trait/read`). POST; sign source is the JSON
@@ -182,6 +184,7 @@ rZzBHsMuBwA4LQdxBwIDAQAB
 
 _LOGIN_PATH = "/app/v1.0/lumi/user/login"
 _DEVICE_LIST_PATH = "/app/v1.0/lumi/app/position/device/query"
+_DEVICE_PAGE_SIZE = 300
 _TRAIT_READ_PATH = "/app/v1.0/lumi/app/qlink/trait/read"
 _RES_QUERY_BY_RID_PATH = "/app/v1.0/lumi/res/query/by/resourceId"
 _DEV_QUERY_DETAIL_PATH = "/app/v1.0/lumi/app/dev/query/detail"
@@ -236,6 +239,10 @@ _UNIVERSAL_PATHS: tuple[str, ...] = (
 
 class AqaraAuthError(RuntimeError):
     """Raised on any auth-related failure (bad creds, network, server error)."""
+
+
+class _NoDeviceDetail(AqaraAuthError):
+    """A successful detail request returned an empty device list."""
 
 
 class AqaraCloudAuthError(AqaraAuthError):
@@ -297,6 +304,8 @@ class AqaraCloudClient:
       pair.
     - :meth:`query_device_list` - fetch the user's full device inventory
       across all homes.
+    - :meth:`query_household_inventory` - resolve the home and room of
+      each device using only list and detail metadata.
     - :meth:`query_device_traits` - fetch per-device per-trait metadata
       and current values for one device.
     - :meth:`query_device_detail` - fetch extended per-device metadata
@@ -517,39 +526,133 @@ class AqaraCloudClient:
         return AqaraTokens(user_id=user_id, token=token, raw_result=result)
 
     async def query_device_list(self, token: str) -> list[dict[str, Any]]:
-        """Return the user's full device inventory across all homes.
+        """Return the first record per DID, in account order across all pages.
 
-        Calls ``GET /app/v1.0/lumi/app/position/device/query?size=300&startIndex=0``.
-
-        The sign source is the alphabetically-sorted query string
-        (``size=300&startIndex=0``), passed verbatim into ``_sign`` as the
-        body component. The query string is sent on the URL unchanged
-        (no URL-percent-encoding of values is required for these
-        parameters).
-
-        Returns the raw ``result.devices`` list. Each entry is the cloud's
-        per-device record (``did``, ``model``, ``deviceName``,
-        ``parentDeviceId``, ``positionId``, ``state``,
-        ``firmwareVersion``, etc.).
-
-        Raises :class:`AqaraAuthError` on auth, HTTP, or server-error
-        (``code != 0``) responses.
+        Advance by the number of rows received, including any overlap. If
+        the server supplies a count, require that many distinct devices before
+        publishing a snapshot. A short page alone is sufficient only without
+        a count. Never turn an interrupted fetch into apparent removals.
         """
-        # Alphabetically-sorted query string. Order matters: the server
-        # validates the sign against this exact byte sequence. Keep the
-        # parameters in alpha order and serialise without URL encoding.
-        query = "size=300&startIndex=0"
-        url = f"{self._area.server}{_DEVICE_LIST_PATH}?{query}"
-        payload = await self._signed_request("GET", url, sign_source=query, token=token)
-        self._raise_if_error(payload)
-        result = payload.get("result") or {}
-        devices = result.get("devices")
-        if not isinstance(devices, list):
-            raise AqaraAuthError(
-                f"Aqara device-list response missing 'devices' "
-                f"(keys: {sorted(result)})"
+        devices: dict[str, dict[str, Any]] = {}
+        total: int | None = None
+        offset = 0
+        while True:
+            # The signed query and URL must use identical, alphabetical keys.
+            query = f"size={_DEVICE_PAGE_SIZE}&startIndex={offset}"
+            url = f"{self._area.server}{_DEVICE_LIST_PATH}?{query}"
+            payload = await self._signed_request(
+                "GET", url, sign_source=query, token=token,
             )
-        return devices
+            self._raise_if_error(payload)
+            result = payload.get("result")
+            if not isinstance(result, dict) or not isinstance(result.get("devices"), list):
+                raise AqaraAuthError("Aqara device-list response missing 'devices' list")
+            if "count" in result:
+                count = result["count"]
+                if isinstance(count, str) and count.isdecimal():
+                    count = int(count)
+                if type(count) is not int or count < 0:
+                    raise AqaraAuthError("Aqara device-list count is invalid")
+                if total is not None and count != total:
+                    raise AqaraAuthError("Aqara device-list count changed while paging")
+                total = count
+
+            page = result["devices"]
+            previous = len(devices)
+            for row in page:
+                did = row.get("did") if isinstance(row, dict) else None
+                if not isinstance(did, str) or not did.strip():
+                    raise AqaraAuthError("Aqara device-list row missing a valid DID")
+                devices.setdefault(did, row)
+            if total is not None and len(devices) > total:
+                raise AqaraAuthError("Aqara device-list exceeds reported count")
+            if len(devices) == total or (total is None and not page):
+                break
+            if len(devices) == previous:
+                raise AqaraAuthError("Aqara device-list pagination made no progress")
+            if total is None and len(page) < _DEVICE_PAGE_SIZE:
+                break
+            offset += len(page)
+        return list(devices.values())
+
+    async def query_household_inventory(self, token: str) -> list[dict[str, Any]]:
+        """Enrich a complete account snapshot without changing the raw list.
+
+        The captured list uses real1 for the home and real2 for the room.
+        A child may omit its home, while its room can differ from the hub's.
+        Names are optional display data and never serve as identity. The
+        detail endpoint need not return a home name, so its absence alone
+        does not warrant a request for every device in the account.
+        """
+        devices = {row["did"]: dict(row) for row in await self.query_device_list(token)}
+        home_names: dict[str, str] = {}
+        room_names: dict[tuple[str, str], str] = {}
+
+        def merge_location(row: dict[str, Any], source: dict[str, Any]) -> None:
+            # If the device changed homes or rooms during this fetch, labels
+            # from the new location must not be assigned to the earlier ID.
+            for key, alias in (
+                ("homeId", "real1"), ("positionId", "real2"),
+                ("homeName", None), ("positionName", None),
+            ):
+                value = source.get(key)
+                if alias and value in (None, ""):
+                    value = source.get(alias)
+                if value is None or value == "":
+                    continue
+                if not isinstance(value, str):
+                    raise AqaraAuthError(f"Aqara inventory has an invalid {key}")
+                if alias and row.get(key) not in (None, "", value):
+                    raise AqaraAuthError("Aqara device location changed during sync")
+                if not row.get(key):
+                    row[key] = value
+
+        def resolve(row: dict[str, Any]) -> None:
+            """Share labels within one home, including across page boundaries."""
+            if not row.get("homeId"):
+                parent_id = row.get("parentDeviceId")
+                parent = devices.get(parent_id) if isinstance(parent_id, str) else None
+                if parent and parent.get("homeId"):
+                    row["homeId"] = parent["homeId"]
+            home, room = row.get("homeId"), row.get("positionId")
+            if not home:
+                return
+            if row.get("homeName"):
+                home_names[home] = row["homeName"]
+            elif home in home_names:
+                row["homeName"] = home_names[home]
+            if room and row.get("positionName"):
+                room_names[home, room] = row["positionName"]
+            elif room and (home, room) in room_names:
+                row["positionName"] = room_names[home, room]
+
+        # Resolve hubs first even if their children occur on an earlier page.
+        ordered = sorted(devices.values(), key=lambda row: bool(row.get("parentDeviceId")))
+        for row in ordered:
+            merge_location(row, row)
+            resolve(row)
+
+        for row in ordered:
+            resolve(row)
+            did = row["did"]
+            if did.startswith("virtual.") or (
+                row.get("homeId") and row.get("positionId") and row.get("positionName")
+            ):
+                continue
+            try:
+                detail = await self.query_device_detail(token, did)
+            except _NoDeviceDetail:
+                # Some devices have no assignment. Transport, authentication
+                # and malformed-response errors must still abort this sync.
+                continue
+            if not isinstance(detail, dict) or detail.get("did") != did:
+                raise AqaraAuthError("Aqara device detail does not match requested DID")
+            merge_location(row, detail)
+            resolve(row)
+        # A later detail may provide a name for an earlier record.
+        for row in ordered:
+            resolve(row)
+        return list(devices.values())
 
     async def query_device_traits(
         self, token: str, did: str, paths: Iterable[str],
@@ -708,6 +811,8 @@ class AqaraCloudClient:
         payload = await self._signed_request("GET", url, sign_source=query, token=token)
         self._raise_if_error(payload)
         result = payload.get("result")
+        if result == []:
+            raise _NoDeviceDetail("Aqara dev/query/detail response missing 'result' entry")
         if not isinstance(result, list) or not result:
             raise AqaraAuthError(
                 f"Aqara dev/query/detail response missing 'result' list (got {type(result).__name__})"
