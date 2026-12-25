@@ -2,16 +2,20 @@
 
 [需求规格](README.md) · [技术架构](architecture.md) · [路线图](roadmap.md) · [验收方案](acceptance.md)
 
-以下为待开发任务。建议先并行开展 T01、T02、T04 和 T05。完成一项时，在对应 PR 中附上测试或实测证据，再勾选。源码路径相对于 [集成根目录](../../custom_components/aqara_lanlink/)，测试路径相对于 [tests/](../../tests/)。
+勾选表示已完成该项开发并附有验证记录。实机验收单独记录。源码路径相对于 [集成根目录](../../custom_components/aqara_lanlink/)，测试路径相对于 [tests/](../../tests/)。
 
 ## v0.6.0 · 恢复、中文与兼容基线
 
-- [ ] **T01 升级样本**（R5，AC-01、09）。从 0.5.4 建立脱敏配置，包含改名、房间、已禁用实体、窗帘位置和引用旧实体的自动化。保留升级前后注册表差异和双版本测试基线。
-- [ ] **T02 重连回归**（R2，AC-03）。在 `test_init.py`、`test_self_device.py`、`device/test_base.py` 复现灯泡断线期间被打开、只有网关自身、读取过程中收到新上报三个场景。断言实体最终值和事件次数。
-- [ ] **T03 状态校准**（依赖 T02，R2，AC-03）。调整 `__init__.py` 和 `device/base.py`，分开首次加载与已注册实体的刷新。验证旧会话结果不覆盖新上报，重连和卸载后不残留重复任务，历史事件不重放。
+[重连修复 #1](https://github.com/leoliang/Aqara-LANLink/pull/1) · [中文化与升级样本 #2](https://github.com/leoliang/Aqara-LANLink/pull/2) · [双版本回归结果](acceptance.md#ac-09-双版本回归)
+
+本轮使用真实 HA 注册表和自动化引擎，模拟网关与云端。国行 M3 断网试验和浏览器逐页验收尚未执行。
+
+- [x] **T01 升级样本**（R5，AC-01、09）。在 `test_upgrade_compatibility.py` 中按 0.5.4 建立合成配置，包含改名、房间、已禁用实体、窗帘位置和引用旧实体的自动化。保留升级前后注册表差异和双版本测试基线。
+- [x] **T02 重连回归**（R2，AC-03）。在 `test_init.py`、`hub/test_coordinator.py`、`device/test_base.py` 复现灯泡断线期间被打开、只有网关自身、读取过程中收到新上报三个场景。断言实体最终值和事件次数。
+- [x] **T03 状态校准**（依赖 T02，R2，AC-03）。调整 `__init__.py` 和 `device/base.py`，分开首次加载与已注册实体的刷新。验证旧会话结果不覆盖新上报，重连和卸载后不残留重复任务，历史事件不重放。
 - [ ] **T04 国行 M3 可行性验证**（R1、R2，AC-05、10）。首次配好后隔离外网，分别记录本地认证、设备读取、写入、物理按键和主动推送结果。登记重启前后差异，供 T11、T13 使用。此轮短测不能代替 72 小时验收。
-- [ ] **T05 双语界面**（R6，AC-02）。补齐 `translations/zh-Hans.json`，在 `test_strings_translations.py` 校验键和占位符，保持 `strings.json` 与 `translations/en.json` 一致。检查服务、错误、修复、通知和诊断页面。
-- [ ] **T06 动态文案与文档**（依赖 T01、T05，R6，AC-01、02）。处理动态设备名、型号、实体属性及枚举标签。覆盖双语 README、安装和使用指南。切换语言后比对实体 ID、机器可读值和自定义名称。
+- [x] **T05 双语界面**（R6，AC-02）。补齐 `translations/zh-Hans.json`，在 `test_strings_translations.py` 校验键和占位符，保持 `strings.json` 与 `translations/en.json` 一致。检查服务、错误、修复、通知和诊断页面。
+- [x] **T06 动态文案与文档**（依赖 T01、T05，R6，AC-01、02）。处理动态设备名、型号、实体属性及枚举标签。覆盖双语 README、安装和使用指南。切换语言后比对实体 ID、机器可读值和自定义名称。
 
 ## v0.7.0 · 批量导入与同步
 
