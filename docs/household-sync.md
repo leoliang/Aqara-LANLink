@@ -6,6 +6,9 @@
 not been verified on hardware. It reads your Aqara cloud inventory and
 applies selected changes in Home Assistant (HA). It does not edit Aqara Home.
 
+The inventory is derived from device records. Homes and rooms without
+associated devices may be absent.
+
 ## Preview a household
 
 1. [Add your hub](../README.md#configuration) and check the account
@@ -29,6 +32,9 @@ devices, review names and areas separately. Selecting a conflicting change
 replaces the local value. Leave it unchecked to keep your customization.
 For example, to move a lamp into
 **Study** while keeping your HA name **Desk lamp**, select only the area change.
+Accepting a cloud name replaces the HA device name override. If you enable
+scheduled sync, future cloud name changes will continue to apply until you
+rename that device in HA again.
 
 | Preview result | What to do |
 | --- | --- |
